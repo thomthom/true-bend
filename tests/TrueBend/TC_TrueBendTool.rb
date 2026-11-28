@@ -1379,6 +1379,28 @@ module TT::Plugins::TrueBend
         assert_equal([[:draw, [GL_TRIANGLES, points], { normals: normals }]], spy.calls)
       end
 
+      def test_draw_slices_the_edges_once_for_several_redraws
+        tool = TrueBendTool.new(create_solid(X))
+        bender_of(tool).distance = 127.mm
+        view = ViewSpy.new(Sketchup.active_model.active_view)
+        slicers = 0
+        new_slicer = Slicer.method(:new)
+        counting = lambda { |*arguments|
+          slicers += 1
+          new_slicer.call(*arguments)
+        }
+
+        Slicer.stub(:new, counting) {
+          without_user_feedback {
+            tool.draw(view)
+            bender_of(tool).distance = 254.mm
+            tool.draw(view)
+          }
+        }
+
+        assert_equal(1, slicers)
+      end
+
       # @param [TrueBendTool] tool
       # @return [String] The tooltip the tool leaves on the view when it draws.
       def tooltip_after_draw(tool)

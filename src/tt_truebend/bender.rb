@@ -69,8 +69,9 @@ module TT::Plugins::TrueBend
       # original shape to the bent shape. `@grid` represent the original mesh.
       @grid = create_grid
 
-      # See {#sliced_faces}.
+      # See {#sliced_faces} and {#sliced_mesh}.
       @sliced_faces = nil
+      @sliced_mesh = nil
     end
 
     # @return [nil]
@@ -106,6 +107,7 @@ module TT::Plugins::TrueBend
       @segmenter.subdivisions = value
       @grid.x_subdivs = value
       @sliced_faces = nil
+      @sliced_mesh = nil
     end
 
     # @param [Geom::Vector3d] direction
@@ -198,6 +200,7 @@ module TT::Plugins::TrueBend
 
       transform_polar(entities, instance.transformation)
       @sliced_faces = nil
+      @sliced_mesh = nil
 
       instance
     end
@@ -353,7 +356,7 @@ module TT::Plugins::TrueBend
 
       # Projected mesh
       planes = slicing_planes(@segmenter)
-      mesh_points = slice_mesh(@instance, planes)
+      mesh_points = sliced_mesh
       bent_mesh = bend_mesh(mesh_points, projection, convex?, segment_angle)
 
       draw_mesh(view, bent_mesh, 'maroon')
@@ -425,6 +428,16 @@ module TT::Plugins::TrueBend
         faces = triangulator.triangulate(@instance, to_segment_space)
         triangulator.slice(faces, slicing_plane_positions)
       end
+    end
+
+    # The edges of the instance, sliced where the bend slices the instance.
+    # They are kept from one redraw to the next like {#sliced_faces}, and for
+    # the same reason.
+    #
+    # @return [Array<Geom::Point3d>] The start and the end of each piece of an
+    #   edge, in world coordinates.
+    def sliced_mesh
+      @sliced_mesh ||= slice_mesh(@instance, slicing_planes(@segmenter))
     end
 
     private

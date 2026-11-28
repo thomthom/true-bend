@@ -1015,6 +1015,26 @@ module TT::Plugins::TrueBend
         assert_operator(sliced_triangle_count(bender), :>, coarse)
       end
 
+      def test_sliced_mesh_is_kept_while_the_bend_changes
+        bender = bending_solid
+        sliced = bender.sliced_mesh
+        refute_empty(sliced)
+
+        bender.angle = 45.degrees
+
+        assert_same(sliced, bender.sliced_mesh)
+      end
+
+      def test_sliced_mesh_is_sliced_again_when_the_number_of_segments_changes
+        bender = bending_solid
+        bender.subdivisions = 4
+        coarse = bender.sliced_mesh.size
+
+        bender.subdivisions = 8
+
+        assert_operator(bender.sliced_mesh.size, :>, coarse)
+      end
+
       def test_bent_triangles_follow_changes_made_after_the_previous_preview
         skip('The face preview needs SketchUp 2020.') unless FaceDrawer.supported?
         model = Sketchup.active_model
