@@ -976,6 +976,60 @@ module TT::Plugins::TrueBend
         }
       end
 
+      # @return [Bender] A bender that is bending the solid that
+      #   `create_solid` makes.
+      def bending_solid
+        instance = create_solid(BendAxes::X)
+        axes = BendAxes.along(instance, BendAxes::X).first
+        bender = Bender.new(instance, axes.segment, axes.normal)
+        bender.bend(drag_vector(axes, true))
+        bender
+      end
+
+      # @param [Bender] bender
+      # @return [Integer]
+      def sliced_triangle_count(bender)
+        bender.sliced_faces.inject(0) { |sum, face| sum + face.triangles.size }
+      end
+
+      def test_sliced_faces_are_kept_while_the_bend_changes
+        skip('The face preview needs SketchUp 2020.') unless FaceDrawer.supported?
+        bender = bending_solid
+        sliced = bender.sliced_faces
+        refute_empty(sliced)
+
+        bender.angle = 45.degrees
+        bender.bent_triangles(FaceColors.new(Sketchup.active_model))
+
+        assert_same(sliced, bender.sliced_faces)
+      end
+
+      def test_sliced_faces_are_sliced_again_when_the_number_of_segments_changes
+        skip('The face preview needs SketchUp 2020.') unless FaceDrawer.supported?
+        bender = bending_solid
+        bender.subdivisions = 4
+        coarse = sliced_triangle_count(bender)
+
+        bender.subdivisions = 8
+
+        assert_operator(sliced_triangle_count(bender), :>, coarse)
+      end
+
+      def test_bent_triangles_follow_changes_made_after_the_previous_preview
+        skip('The face preview needs SketchUp 2020.') unless FaceDrawer.supported?
+        model = Sketchup.active_model
+        bender = bending_solid
+        instance = bender.instance_variable_get(:@instance)
+        before = bender.bent_triangles(FaceColors.new(model))
+
+        instance.entities.grep(Sketchup::Face).first.hidden = true
+        instance.material = 'red'
+        after = bender.bent_triangles(FaceColors.new(model))
+
+        assert_operator(after.size, :<, before.size, 'The hidden face')
+        after.each { |triangle| assert_equal([255, 0, 0, 255], triangle.front_color.to_a) }
+      end
+
       def test_face_drawer_supported_from_the_version_with_vertex_normals
         refute(FaceDrawer.supported?(19))
         assert(FaceDrawer.supported?(20))

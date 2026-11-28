@@ -32,9 +32,29 @@ module TT::Plugins::TrueBend
       end
 
 
-      # @return [FaceTriangulator]
-      def triangulator
-        FaceTriangulator.new(FaceColors.new(Sketchup.active_model))
+      # @param [Sketchup::Group] instance
+      # @param [Geom::Transformation] transformation
+      # @return [Array<PreviewTriangle>] The triangles of the faces that
+      #   SketchUp shows.
+      def visible_triangles_of(instance, transformation = IDENTITY)
+        triangulator = FaceTriangulator.new
+        faces = triangulator.triangulate(instance, transformation)
+        triangulator.visible_triangles(faces, FaceColors.new(Sketchup.active_model))
+      end
+
+      # Slices each triangle as a face of its own. The colour of a triangle
+      # stands in for its face.
+      #
+      # @param [Array<PreviewTriangle>] triangles
+      # @param [Array<Length, Float>] plane_positions
+      # @return [Array<PreviewTriangle>]
+      def slice_triangles(triangles, plane_positions)
+        faces = triangles.map { |triangle|
+          FaceTriangulator::TriangulatedFace.new(triangle.front_color, [], [triangle.vertices])
+        }
+        FaceTriangulator.new.slice(faces, plane_positions).flat_map { |face|
+          face.triangles.map { |vertices| PreviewTriangle.new(vertices, face.face, face.face) }
+        }
       end
 
       # @param [Array<PreviewTriangle>] triangles
@@ -88,7 +108,7 @@ module TT::Plugins::TrueBend
         group = create_solid(BendAxes::X)
         expected = group.entities.grep(Sketchup::Face).inject(0.0) { |sum, face| sum + face.area }
 
-        triangles = triangulator.triangles(group)
+        triangles = visible_triangles_of(group)
 
         assert_in_delta(expected, area(triangles), TOLERANCE)
       end
@@ -96,7 +116,7 @@ module TT::Plugins::TrueBend
       def test_triangles_leave_holes_open
         group = create_face_with_hole
 
-        triangles = triangulator.triangles(group)
+        triangles = visible_triangles_of(group)
 
         expected = (30.mm * 30.mm) - (10.mm * 10.mm)
         assert_in_delta(expected, area(triangles), TOLERANCE)
@@ -113,7 +133,7 @@ module TT::Plugins::TrueBend
         group = create_solid(BendAxes::X)
         expected = world_positions(group)
 
-        triangles = triangulator.triangles(group)
+        triangles = visible_triangles_of(group)
 
         points = triangles.flat_map(&:positions)
         expected.each { |point|
@@ -127,7 +147,7 @@ module TT::Plugins::TrueBend
         to_target = ROTATION.inverse
         expected = world_positions(group).map { |point| point.transform(to_target) }
 
-        triangles = triangulator.triangles(group, to_target)
+        triangles = visible_triangles_of(group, to_target)
 
         points = triangles.flat_map(&:positions)
         points.each { |point|
@@ -142,7 +162,7 @@ module TT::Plugins::TrueBend
       def test_triangles_normals_are_perpendicular_to_scaled_faces
         group = create_solid(BendAxes::X, SCALED_AND_MIRRORED)
 
-        triangles = triangulator.triangles(group)
+        triangles = visible_triangles_of(group)
 
         triangles.each { |triangle|
           face_normal = triangle.face_normal
@@ -164,7 +184,7 @@ module TT::Plugins::TrueBend
           in_front = on_face.offset(face.normal, 1.mm)
           to_front = on_face.transform(transformation).vector_to(in_front.transform(transformation))
 
-          triangles = triangulator.triangles(group)
+          triangles = visible_triangles_of(group)
 
           refute_empty(triangles)
           triangles.each { |triangle|
@@ -184,7 +204,7 @@ module TT::Plugins::TrueBend
         shared.soft = true
         shared.smooth = true
 
-        triangles = triangulator.triangles(group)
+        triangles = visible_triangles_of(group)
 
         on_edge = triangles.flat_map(&:vertices).select { |vertex|
           (vertex.x - 10.mm).abs < TOLERANCE
@@ -204,7 +224,7 @@ module TT::Plugins::TrueBend
         group.transformation = TRANSLATION
         expected = local_positions(child).map { |point| point.transform(TRANSLATION * ROTATION) }
 
-        triangles = triangulator.triangles(group)
+        triangles = visible_triangles_of(group)
 
         points = triangles.flat_map(&:positions)
         refute_empty(points)
@@ -228,7 +248,7 @@ module TT::Plugins::TrueBend
         create_solid(BendAxes::X, entities: hidden_parent.entities)
         hidden_parent.hidden = true
 
-        triangles = triangulator.triangles(group)
+        triangles = visible_triangles_of(group)
 
         assert_in_delta(visible.area, area(triangles), TOLERANCE)
       end
@@ -254,7 +274,7 @@ module TT::Plugins::TrueBend
         add_square(group.entities, 20.mm).layer = tag
         create_solid(BendAxes::X, entities: group.entities).layer = tag
 
-        triangles = triangulator.triangles(group)
+        triangles = visible_triangles_of(group)
 
         assert(tag.visible?, 'The tag itself is visible')
         assert_in_delta(visible.area, area(triangles), TOLERANCE)
@@ -272,7 +292,7 @@ module TT::Plugins::TrueBend
         shown = options[option]
         options[option] = true
 
-        triangles = triangulator.triangles(group)
+        triangles = visible_triangles_of(group)
 
         assert_in_delta(visible.area + hidden.area, area(triangles), TOLERANCE)
       ensure
@@ -287,7 +307,8 @@ module TT::Plugins::TrueBend
         group.material = 'blue'
         face_colors = FaceColors.new(model)
 
-        triangles = FaceTriangulator.new(face_colors).triangles(group)
+        triangulator = FaceTriangulator.new
+        triangles = triangulator.visible_triangles(triangulator.triangulate(group), face_colors)
 
         refute_empty(triangles)
         front_color, back_color = face_colors.colors_of(face, face_colors.inherit(group))
@@ -299,6 +320,60 @@ module TT::Plugins::TrueBend
         }
       end
 
+      def test_triangles_inherit_the_material_of_the_instance_their_face_is_in
+        model = Sketchup.active_model
+        outer = model.entities.add_group
+        outer.material = 'blue'
+        add_square(outer.entities)
+        inner = outer.entities.add_group
+        inner.material = 'red'
+        add_square(inner.entities, 20.mm)
+
+        triangles = visible_triangles_of(outer)
+
+        colors = triangles.group_by { |triangle| triangle.positions.first.z.to_f < 10.mm }
+        assert_equal([[0, 0, 255, 255]], colors[true].map { |t| t.front_color.to_a }.uniq, 'Outer')
+        assert_equal([[255, 0, 0, 255]], colors[false].map { |t| t.front_color.to_a }.uniq, 'Inner')
+      end
+
+      def test_triangulate_includes_the_faces_that_sketchup_hides
+        group = Sketchup.active_model.entities.add_group
+        visible = add_square(group.entities)
+        hidden = add_square(group.entities, 20.mm)
+        hidden.hidden = true
+        triangulator = FaceTriangulator.new
+
+        faces = triangulator.triangulate(group)
+
+        assert_equal([visible, hidden].sort_by(&:entityID), faces.map(&:face).sort_by(&:entityID))
+        faces.each { |face|
+          assert_equal([group], face.instances)
+          refute_empty(face.triangles)
+        }
+        triangles = triangulator.visible_triangles(faces, FaceColors.new(Sketchup.active_model))
+        assert_in_delta(visible.area, area(triangles), TOLERANCE)
+      end
+
+      # The triangles of the faces can be kept, while what SketchUp shows and
+      # the colours change.
+      def test_visible_triangles_follow_changes_made_after_the_faces_were_triangulated
+        model = Sketchup.active_model
+        group = model.entities.add_group
+        first = add_square(group.entities)
+        second = add_square(group.entities, 20.mm)
+        triangulator = FaceTriangulator.new
+        faces = triangulator.triangulate(group)
+        before = triangulator.visible_triangles(faces, FaceColors.new(model))
+
+        second.hidden = true
+        first.material = 'red'
+        after = triangulator.visible_triangles(faces, FaceColors.new(model))
+
+        assert_in_delta(first.area + second.area, area(before), TOLERANCE, 'Before')
+        assert_in_delta(first.area, area(after), TOLERANCE, 'After')
+        after.each { |triangle| assert_equal([255, 0, 0, 255], triangle.front_color.to_a) }
+      end
+
       def test_slice_leaves_no_triangle_across_a_plane
         planes = planes_at(0, 25, 50, 75, 100)
         triangles = [
@@ -306,7 +381,7 @@ module TT::Plugins::TrueBend
           horizontal_triangle([[10, 0, 30], [90, 40, 30], [60, 80, 30]]),
         ]
 
-        sliced = triangulator.slice(triangles, planes)
+        sliced = slice_triangles(triangles, planes)
 
         refute_empty(sliced)
         sliced.each { |triangle|
@@ -327,7 +402,7 @@ module TT::Plugins::TrueBend
         ]
 
         triangles.each { |triangle|
-          sliced = triangulator.slice([triangle], planes)
+          sliced = slice_triangles([triangle], planes)
 
           assert_in_delta(area([triangle]), area(sliced), TOLERANCE)
           sliced.each { |part|
@@ -346,7 +421,7 @@ module TT::Plugins::TrueBend
         ]
         triangle = PreviewTriangle.new(vertices, nil, nil)
 
-        sliced = triangulator.slice([triangle], planes_at(0, 25, 100))
+        sliced = slice_triangles([triangle], planes_at(0, 25, 100))
 
         on_plane = sliced.flat_map(&:vertices).select { |vertex|
           (vertex.x - 25.mm).abs < TOLERANCE
@@ -360,7 +435,7 @@ module TT::Plugins::TrueBend
       def test_slice_leaves_a_triangle_between_two_planes_as_it_is
         triangle = horizontal_triangle([[25, 0, 0], [50, 0, 0], [30, 100, 0]])
 
-        sliced = triangulator.slice([triangle], planes_at(0, 25, 50, 75, 100))
+        sliced = slice_triangles([triangle], planes_at(0, 25, 50, 75, 100))
 
         assert_equal(1, sliced.size)
         assert_equal(triangle.vertices, sliced.first.vertices)
@@ -373,7 +448,7 @@ module TT::Plugins::TrueBend
         just_inside = 0.01.mm
 
         [just_inside, just_inside.to_f].each { |plane_position|
-          sliced = triangulator.slice([triangle], [plane_position])
+          sliced = slice_triangles([triangle], [plane_position])
 
           assert_equal(1, sliced.size, "The plane position as a #{plane_position.class}")
         }
@@ -382,18 +457,18 @@ module TT::Plugins::TrueBend
       def test_slice_keeps_triangles_beyond_the_planes
         triangle = horizontal_triangle([[-50, 0, 0], [150, 0, 0], [50, 100, 0]])
 
-        sliced = triangulator.slice([triangle], planes_at(0, 100))
+        sliced = slice_triangles([triangle], planes_at(0, 100))
 
         assert_in_delta(area([triangle]), area(sliced), TOLERANCE)
       end
 
-      def test_slice_keeps_the_colors_of_each_triangle
+      def test_slice_keeps_each_triangle_with_its_face
         triangles = [
           horizontal_triangle([[0, 0, 0], [100, 0, 0], [0, 100, 0]], :lower),
           horizontal_triangle([[0, 0, 50], [100, 0, 50], [0, 100, 50]], :upper),
         ]
 
-        sliced = triangulator.slice(triangles, planes_at(0, 50, 100))
+        sliced = slice_triangles(triangles, planes_at(0, 50, 100))
 
         sliced.each { |triangle|
           expected = triangle.positions.first.z.to_f < 25.mm ? :lower : :upper

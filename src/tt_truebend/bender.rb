@@ -68,6 +68,9 @@ module TT::Plugins::TrueBend
       # Grid widget to visualize the how the bend geometry is mapped from its
       # original shape to the bent shape. `@grid` represent the original mesh.
       @grid = create_grid
+
+      # See {#sliced_faces}.
+      @sliced_faces = nil
     end
 
     # @return [nil]
@@ -102,6 +105,7 @@ module TT::Plugins::TrueBend
     def subdivisions=(value)
       @segmenter.subdivisions = value
       @grid.x_subdivs = value
+      @sliced_faces = nil
     end
 
     # @param [Geom::Vector3d] direction
@@ -193,6 +197,7 @@ module TT::Plugins::TrueBend
       }
 
       transform_polar(entities, instance.transformation)
+      @sliced_faces = nil
 
       instance
     end
@@ -392,18 +397,34 @@ module TT::Plugins::TrueBend
     # @param [FaceColors] face_colors
     # @return [Array<PreviewTriangle>]
     def bent_triangles(face_colors)
-      to_segment_space = world_to_segment_space
-      # The bend slices the instance where the reference segment is
-      # subdivided.
-      slicing_plane_positions = @segmenter.points.map { |point|
-        point.transform(to_segment_space).x
-      }.sort
-      triangulator = FaceTriangulator.new(face_colors)
-      triangles = triangulator.triangles(@instance, to_segment_space)
-      triangles = triangulator.slice(triangles, slicing_plane_positions)
+      triangles = FaceTriangulator.new.visible_triangles(sliced_faces, face_colors)
       # A bend that is not segmented has no segment angle, and is always
       # smooth.
       polar_projection.project_triangles(triangles, convex?, segment_angle, smooth: @soft_smooth)
+    end
+
+    # The faces of the instance as triangles, sliced where the bend slices the
+    # instance. They don't depend on the amount of bend, so they are kept from
+    # one redraw to the next, until the number of segments changes.
+    #
+    # They are not updated when the geometry of the instance changes. The tool
+    # puts itself away on every transaction, and no geometry changes without
+    # one.
+    #
+    # @return [Array<FaceTriangulator::TriangulatedFace>] In the coordinates
+    #   of the reference segment.
+    def sliced_faces
+      @sliced_faces ||= begin
+        to_segment_space = world_to_segment_space
+        # The bend slices the instance where the reference segment is
+        # subdivided.
+        slicing_plane_positions = @segmenter.points.map { |point|
+          point.transform(to_segment_space).x
+        }.sort
+        triangulator = FaceTriangulator.new
+        faces = triangulator.triangulate(@instance, to_segment_space)
+        triangulator.slice(faces, slicing_plane_positions)
+      end
     end
 
     private
