@@ -318,6 +318,40 @@ module TT::Plugins::TrueBend
         assert_operator(distance, :<, TOLERANCE, [message, description].compact.join("\n"))
       end
 
+      # The rendering options that make the view show what is hidden. The
+      # second one was added in SketchUp 2020.
+      HIDDEN_GEOMETRY_OPTION = 'DrawHiddenGeometry'.freeze
+      HIDDEN_OBJECTS_OPTION = 'DrawHiddenObjects'.freeze
+
+      # Makes the view show neither hidden geometry nor hidden objects, which
+      # the model the tests run in can be set to show. Call
+      # {#restore_hidden_entity_options} in the teardown.
+      def hide_hidden_entities
+        options = Sketchup.active_model.rendering_options
+        @hidden_entity_options = {}
+        [HIDDEN_GEOMETRY_OPTION, HIDDEN_OBJECTS_OPTION].each { |option|
+          next unless options.keys.include?(option)
+
+          @hidden_entity_options[option] = options[option]
+          options[option] = false
+        }
+      end
+
+      def restore_hidden_entity_options
+        return unless @hidden_entity_options
+
+        options = Sketchup.active_model.rendering_options
+        @hidden_entity_options.each { |option, value| options[option] = value }
+      end
+
+      # @param [String] option `HIDDEN_GEOMETRY_OPTION` or
+      #   `HIDDEN_OBJECTS_OPTION`.
+      def show_hidden_entities(option)
+        options = Sketchup.active_model.rendering_options
+        skip("Needs the \"#{option}\" option.") unless options.keys.include?(option)
+        options[option] = true
+      end
+
       # Asserts that the vectors have the same direction and length.
       #
       # @param [Geom::Vector3d] expected

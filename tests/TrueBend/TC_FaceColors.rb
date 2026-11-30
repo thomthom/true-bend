@@ -263,6 +263,29 @@ module TT::Plugins::TrueBend
         assert_same(face_colors.colors_of(face1)[0], face_colors.colors_of(face2)[0])
       end
 
+      def test_hidden_geometry_color_is_less_opaque
+        face = add_face
+        face.material = material('Red', RED)
+        face.back_material = material('Blue', BLUE, 0.5)
+        face_colors = FaceColors.new(Sketchup.active_model)
+        front, back = face_colors.colors_of(face)
+
+        assert_color(RED + [127], face_colors.hidden_geometry_color(front), 'Front')
+        assert_color(BLUE + [63], face_colors.hidden_geometry_color(back), 'Back')
+      end
+
+      def test_hidden_geometry_color_equal_colors_are_the_same_object
+        face = add_face
+        face.material = material('Red', RED)
+        face.back_material = material('Half Red', RED, 0.5)
+        face_colors = FaceColors.new(Sketchup.active_model, 0.5)
+        front, back = face_colors.colors_of(face)
+        hidden_front = face_colors.hidden_geometry_color(front)
+
+        assert_same(hidden_front, face_colors.hidden_geometry_color(front))
+        assert_same(back, hidden_front, 'A colour that a face has too')
+      end
+
       def test_fill_is_false_only_for_the_wireframe_style
         options = Sketchup.active_model.rendering_options
         [FaceColors::HIDDEN_LINE, 2, FaceColors::MONOCHROME].each { |mode|

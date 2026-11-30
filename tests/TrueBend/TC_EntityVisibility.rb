@@ -22,10 +22,11 @@ module TT::Plugins::TrueBend
 
       def setup
         start_with_empty_model
+        hide_hidden_entities
       end
 
       def teardown
-        # ...
+        restore_hidden_entity_options
       end
 
 
@@ -134,18 +135,82 @@ module TT::Plugins::TrueBend
       end
 
       def test_visible_for_a_hidden_edge_when_the_view_shows_hidden_geometry
-        options = Sketchup.active_model.rendering_options
-        option = 'DrawHiddenGeometry'
-        skip("Needs the \"#{option}\" option.") unless options.keys.include?(option)
         group = Sketchup.active_model.entities.add_group
         edge = add_edge(group.entities)
         edge.hidden = true
-        shown = options[option]
-        options[option] = true
+        show_hidden_entities(HIDDEN_GEOMETRY_OPTION)
 
         assert(visibility.visible?(edge, [group]))
-      ensure
-        options[option] = shown unless shown.nil?
+        assert(visibility.shown_although_hidden?(edge, [group]), 'Although hidden')
+      end
+
+      def test_visible_for_an_edge_in_a_hidden_instance_when_the_view_shows_hidden_objects
+        group = Sketchup.active_model.entities.add_group
+        edge, nested = add_nested_edge(group.entities)
+        nested.hidden = true
+        show_hidden_entities(HIDDEN_OBJECTS_OPTION)
+
+        assert(visibility.visible?(edge, [group, nested]))
+        assert(visibility.shown_although_hidden?(edge, [group, nested]), 'Although hidden')
+      end
+
+      def test_soft_edge_is_only_visible_when_the_view_shows_hidden_geometry
+        group = Sketchup.active_model.entities.add_group
+        edge = add_edge(group.entities)
+        edge.soft = true
+        refute(visibility.visible?(edge, [group]), 'Hidden geometry is not shown')
+
+        show_hidden_entities(HIDDEN_GEOMETRY_OPTION)
+
+        assert(visibility.visible?(edge, [group]), 'Hidden geometry is shown')
+      end
+
+      def test_not_shown_although_hidden_for_what_is_not_hidden
+        group = Sketchup.active_model.entities.add_group
+        edge = add_edge(group.entities)
+        face = group.entities.add_face(ORIGIN, [10.mm, 0, 10.mm], [0, 0, 10.mm])
+        nested_edge, nested = add_nested_edge(group.entities)
+        show_hidden_entities(HIDDEN_GEOMETRY_OPTION)
+        show_hidden_entities(HIDDEN_OBJECTS_OPTION)
+        entity_visibility = visibility
+
+        refute(entity_visibility.shown_although_hidden?(edge, [group]), 'Edge')
+        refute(entity_visibility.shown_although_hidden?(face, [group]), 'Face')
+        refute(entity_visibility.shown_although_hidden?(nested_edge, [group, nested]),
+               'Nested edge')
+      end
+
+      # The first instance is the one the user selected to bend.
+      def test_first_instance_is_treated_as_shown_when_it_is_hidden
+        tags = { 'hidden itself' => nil, 'hidden tag' => add_hidden_tag }
+        tags.each { |how, tag|
+          group = Sketchup.active_model.entities.add_group
+          edge = add_edge(group.entities)
+          hidden_edge = add_edge(group.entities, 20.mm)
+          hidden_edge.hidden = true
+          nested_edge, nested = add_nested_edge(group.entities)
+          edge_in_hidden, hidden_nested = add_nested_edge(group.entities)
+          hidden_nested.hidden = true
+          tag ? group.layer = tag : group.hidden = true
+          entity_visibility = visibility
+
+          assert(entity_visibility.visible?(edge, [group]), "Edge, #{how}")
+          assert(entity_visibility.shown_although_hidden?(edge, [group]),
+                 "Although hidden, #{how}")
+          assert(entity_visibility.visible?(nested_edge, [group, nested]), "Nested edge, #{how}")
+          refute(entity_visibility.visible?(hidden_edge, [group]), "Hidden edge, #{how}")
+          refute(entity_visibility.visible?(edge_in_hidden, [group, hidden_nested]),
+                 "Edge in a hidden instance, #{how}")
+        }
+      end
+
+      def test_first_instance_is_treated_as_shown_when_a_tag_folder_hides_it
+        group = Sketchup.active_model.entities.add_group
+        edge = add_edge(group.entities)
+        group.layer = add_tag_in_hidden_folder
+
+        assert(visibility.visible?(edge, [group]))
+        assert(visibility.shown_although_hidden?(edge, [group]), 'Although hidden')
       end
 
       def test_visible_follows_changes_made_since_the_previous_call
@@ -184,6 +249,27 @@ module TT::Plugins::TrueBend
 
         assert(visibility_without_query.visible?(edge, [group]), 'Edge')
         assert(visibility_without_query.visible?(nested_edge, [group, nested]), 'Nested edge')
+      end
+
+      def test_without_the_query_first_instance_is_treated_as_shown_when_it_is_hidden
+        group = Sketchup.active_model.entities.add_group
+        edge = add_edge(group.entities)
+        hidden_edge = add_edge(group.entities, 20.mm)
+        hidden_edge.hidden = true
+        group.hidden = true
+        entity_visibility = visibility_without_query
+
+        assert(entity_visibility.visible?(edge, [group]), 'Edge')
+        assert(entity_visibility.shown_although_hidden?(edge, [group]), 'Although hidden')
+        refute(entity_visibility.visible?(hidden_edge, [group]), 'Hidden edge')
+      end
+
+      def test_without_the_query_not_visible_for_a_soft_edge
+        group = Sketchup.active_model.entities.add_group
+        edge = add_edge(group.entities)
+        edge.soft = true
+
+        refute(visibility_without_query.visible?(edge, [group]))
       end
 
       def test_without_the_query_not_visible_for_what_is_hidden

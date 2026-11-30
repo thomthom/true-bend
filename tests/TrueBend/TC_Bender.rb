@@ -44,10 +44,11 @@ module TT::Plugins::TrueBend
 
       def setup
         start_with_empty_model
+        hide_hidden_entities
       end
 
       def teardown
-        # ...
+        restore_hidden_entity_options
       end
 
 
@@ -1029,11 +1030,11 @@ module TT::Plugins::TrueBend
       def test_sliced_edges_are_sliced_again_when_the_number_of_segments_changes
         bender = bending_solid
         bender.subdivisions = 4
-        coarse = bender.visible_edge_points.size
+        coarse = bender.visible_edge_points.regular.size
 
         bender.subdivisions = 8
 
-        assert_operator(bender.visible_edge_points.size, :>, coarse)
+        assert_operator(bender.visible_edge_points.regular.size, :>, coarse)
       end
 
       def test_visible_edge_points_are_the_pieces_of_the_edges_that_sketchup_shows
@@ -1045,11 +1046,52 @@ module TT::Plugins::TrueBend
           sliced.instances.last == nested ? sum + sliced.points.size : sum
         }
         refute_equal(0, in_nested)
-        assert_equal(all, bender.visible_edge_points.size, 'Before')
+        assert_equal(all, bender.visible_edge_points.regular.size, 'Before')
 
         nested.hidden = true
 
-        assert_equal(all - in_nested, bender.visible_edge_points.size, 'After')
+        assert_equal(all - in_nested, bender.visible_edge_points.regular.size, 'After')
+        assert_empty(bender.visible_edge_points.hidden)
+      end
+
+      def test_visible_edge_points_separate_the_hidden_edges_that_the_view_shows
+        bender = bending_solid
+        instance = bender.instance_variable_get(:@instance)
+        hidden = instance.entities.grep(Sketchup::Edge).first
+        hidden.hidden = true
+        of_hidden = bender.sliced_edges.find { |sliced| sliced.edge == hidden }.points
+        regular = bender.visible_edge_points.regular
+        refute_empty(regular)
+
+        show_hidden_entities(HIDDEN_GEOMETRY_OPTION)
+        edge_points = bender.visible_edge_points
+
+        assert_same_points(regular, edge_points.regular, 'Regular')
+        assert_same_points(of_hidden, edge_points.hidden, 'Hidden')
+        assert_empty(edge_points.soft, 'Soft')
+      end
+
+      # SketchUp draws an edge that is both soft and hidden as a soft edge.
+      def test_visible_edge_points_separate_the_soft_edges_that_the_view_shows
+        bender = bending_solid
+        instance = bender.instance_variable_get(:@instance)
+        soft, soft_and_hidden = instance.entities.grep(Sketchup::Edge).first(2)
+        soft.soft = true
+        soft_and_hidden.soft = true
+        soft_and_hidden.hidden = true
+        of_soft = bender.sliced_edges.select { |sliced|
+          [soft, soft_and_hidden].include?(sliced.edge)
+        }.flat_map(&:points)
+        regular = bender.visible_edge_points.regular
+        refute_empty(regular)
+        assert_empty(bender.visible_edge_points.soft, 'Hidden geometry is not shown')
+
+        show_hidden_entities(HIDDEN_GEOMETRY_OPTION)
+        edge_points = bender.visible_edge_points
+
+        assert_same_points(regular, edge_points.regular, 'Regular')
+        assert_same_points(of_soft, edge_points.soft, 'Soft')
+        assert_empty(edge_points.hidden, 'Hidden')
       end
 
       def test_bent_triangles_follow_changes_made_after_the_previous_preview

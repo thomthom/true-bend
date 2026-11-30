@@ -25,10 +25,11 @@ module TT::Plugins::TrueBend
       def setup
         skip('The face preview needs SketchUp 2020.') unless FaceDrawer.supported?
         start_with_empty_model
+        hide_hidden_entities
       end
 
       def teardown
-        # ...
+        restore_hidden_entity_options
       end
 
 
@@ -281,22 +282,38 @@ module TT::Plugins::TrueBend
       end
 
       def test_triangles_include_hidden_faces_when_the_view_shows_hidden_geometry
-        model = Sketchup.active_model
-        options = model.rendering_options
-        option = 'DrawHiddenGeometry'
-        skip("Needs the \"#{option}\" option.") unless options.keys.include?(option)
-        group = model.entities.add_group
+        group = Sketchup.active_model.entities.add_group
         visible = add_square(group.entities)
         hidden = add_square(group.entities, 20.mm)
         hidden.hidden = true
-        shown = options[option]
-        options[option] = true
+        show_hidden_entities(HIDDEN_GEOMETRY_OPTION)
 
         triangles = visible_triangles_of(group)
 
         assert_in_delta(visible.area + hidden.area, area(triangles), TOLERANCE)
-      ensure
-        options[option] = shown unless shown.nil?
+      end
+
+      def test_triangles_of_faces_shown_as_hidden_geometry_are_less_opaque
+        model = Sketchup.active_model
+        group = model.entities.add_group
+        add_square(group.entities)
+        add_square(group.entities, 20.mm).hidden = true
+        show_hidden_entities(HIDDEN_GEOMETRY_OPTION)
+        face_colors = FaceColors.new(model)
+
+        triangulator = FaceTriangulator.new
+        triangles = triangulator.visible_triangles(triangulator.triangulate(group), face_colors)
+
+        regular, hidden = triangles.partition { |triangle| triangle.positions.first.z.to_f < 10.mm }
+        refute_empty(regular)
+        refute_empty(hidden)
+        hidden.each { |triangle|
+          assert_same(face_colors.hidden_geometry_color(regular.first.front_color),
+                      triangle.front_color, 'Front')
+          assert_same(face_colors.hidden_geometry_color(regular.first.back_color),
+                      triangle.back_color, 'Back')
+          assert_operator(triangle.front_color.alpha, :<, regular.first.front_color.alpha)
+        }
       end
 
       def test_triangles_have_the_colors_of_their_face

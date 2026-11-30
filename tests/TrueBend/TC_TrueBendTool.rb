@@ -78,7 +78,7 @@ module TT::Plugins::TrueBend
           @calls = []
         end
 
-        %i[draw draw2d draw_points drawing_color=].each { |name|
+        %i[draw draw2d draw_points drawing_color= line_stipple=].each { |name|
           define_method(name) { |*arguments, **options|
             @calls << [name, arguments, options]
             nil
@@ -90,11 +90,13 @@ module TT::Plugins::TrueBend
       def setup
         isolate_settings
         start_with_empty_model
+        hide_hidden_entities
         @beeps = 0
         @messages = []
       end
 
       def teardown
+        restore_hidden_entity_options
         restore_settings
       end
 
@@ -1402,19 +1404,21 @@ module TT::Plugins::TrueBend
       end
 
       # @param [TrueBendTool] tool
-      # @return [Array<Geom::Point3d>] The points of the lines that the tool
-      #   draws for the bent edges.
+      # @return [Hash{String => Array<Geom::Point3d>}] The points of the lines
+      #   that the tool draws for the bent edges, by their line stipple.
       def drawn_edge_points(tool)
         view = RecordingViewSpy.new(Sketchup.active_model.active_view)
         without_user_feedback { tool.draw(view) }
-        edge_color = view.calls.index { |name, arguments, _|
-          name == :drawing_color= && arguments[0] == 'maroon'
-        }
-        return [] if edge_color.nil?
+        points = Hash.new { |hash, stipple| hash[stipple] = [] }
+        stipple = nil
+        view.calls.each_cons(2) { |(name, arguments, _), (next_name, next_arguments, _)|
+          stipple = arguments[0] if name == :line_stipple=
+          next unless name == :drawing_color= && arguments[0] == 'maroon'
 
-        name, arguments, = view.calls[edge_color + 1]
-        assert_equal([:draw, GL_LINES], [name, arguments[0]])
-        arguments[1]
+          assert_equal([:draw, GL_LINES], [next_name, next_arguments[0]])
+          points[stipple].concat(next_arguments[1])
+        }
+        points
       end
 
       def test_draw_leaves_out_the_edges_of_an_instance_that_was_hidden_since_the_previous_redraw
@@ -1422,13 +1426,49 @@ module TT::Plugins::TrueBend
         nested = create_solid(X, entities: instance.entities)
         tool = TrueBendTool.new(instance)
         bender_of(tool).distance = 127.mm
-        with_nested = drawn_edge_points(tool).size
+        with_nested = drawn_edge_points(tool)
 
         nested.hidden = true
-        without_nested = drawn_edge_points(tool).size
+        without_nested = drawn_edge_points(tool)
 
-        refute_equal(0, without_nested)
-        assert_equal(with_nested, without_nested * 2)
+        solid = ViewConstants::STIPPLE_SOLID
+        refute_empty(without_nested[solid])
+        assert_equal(with_nested[solid].size, without_nested[solid].size * 2)
+        assert_equal([solid], with_nested.keys, 'Before')
+        assert_equal([solid], without_nested.keys, 'After')
+      end
+
+      def test_draw_draws_soft_edges_with_dashed_lines_when_the_view_shows_hidden_geometry
+        instance = create_solid(X)
+        instance.entities.grep(Sketchup::Edge).first.soft = true
+        tool = TrueBendTool.new(instance)
+        bender_of(tool).distance = 127.mm
+        without_soft = drawn_edge_points(tool)
+
+        show_hidden_entities(HIDDEN_GEOMETRY_OPTION)
+        with_soft = drawn_edge_points(tool)
+
+        solid = ViewConstants::STIPPLE_SOLID
+        dashed = ViewConstants::STIPPLE_SHORT_DASH
+        assert_equal([solid], without_soft.keys, 'Hidden geometry is not shown')
+        assert_equal([solid, dashed], with_soft.keys, 'Hidden geometry is shown')
+        assert_equal(without_soft[solid].size, with_soft[solid].size)
+        refute_empty(with_soft[dashed])
+      end
+
+      def test_draw_draws_the_edges_of_a_hidden_instance_that_the_view_shows_with_dotted_lines
+        instance = create_solid(X)
+        nested = create_solid(X, entities: instance.entities)
+        nested.hidden = true
+        tool = TrueBendTool.new(instance)
+        bender_of(tool).distance = 127.mm
+        show_hidden_entities(HIDDEN_OBJECTS_OPTION)
+
+        points = drawn_edge_points(tool)
+
+        refute_empty(points[ViewConstants::STIPPLE_SOLID])
+        assert_equal(points[ViewConstants::STIPPLE_SOLID].size,
+                     points[ViewConstants::STIPPLE_DOTTED].size)
       end
 
       # @param [TrueBendTool] tool

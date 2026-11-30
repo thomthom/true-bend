@@ -108,14 +108,16 @@ module TT::Plugins::TrueBend
         sliced_edges.each { |sliced| assert_equal(4, sliced.points.size) }
       end
 
-      def test_slice_edges_leaves_soft_edges_out
+      # SketchUp shows soft edges when the view shows hidden geometry.
+      def test_slice_edges_includes_soft_edges
         group = Sketchup.active_model.entities.add_group
         edge = add_edge(group.entities)
-        add_edge(group.entities, 10).soft = true
+        soft = add_edge(group.entities, 10)
+        soft.soft = true
 
         sliced_edges = slicer_with_planes_at(10).slice_edges(group)
 
-        assert_equal([edge], sliced_edges.map(&:edge))
+        assert_equal([edge, soft].sort_by(&:entityID), sliced_edges.map(&:edge).sort_by(&:entityID))
       end
 
       def test_slice_edges_does_not_change_the_model

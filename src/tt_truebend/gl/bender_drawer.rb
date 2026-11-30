@@ -48,10 +48,11 @@ module TT::Plugins::TrueBend
     # @param [Sketchup::View] view
     # @param [Array<Geom::Point3d>] points
     # @param [Sketchup::Color] color
-    def draw_mesh(view, points, color)
+    # @param [String] stipple
+    def draw_mesh(view, points, color, stipple = STIPPLE_SOLID)
       return if points.empty?
 
-      view.line_stipple = STIPPLE_SOLID
+      view.line_stipple = stipple
       view.line_width = 2
       view.drawing_color = color
       view.draw(GL_LINES, points)

@@ -99,6 +99,10 @@ module TT::Plugins::TrueBend
           face_colors.inherit(instance, outer)
         }
         front_color, back_color = face_colors.colors_of(face.face, inherited[instances])
+        if visibility.shown_although_hidden?(face.face, instances)
+          front_color = face_colors.hidden_geometry_color(front_color)
+          back_color = face_colors.hidden_geometry_color(back_color)
+        end
         face.triangles.each { |vertices|
           triangles << PreviewTriangle.new(vertices, front_color, back_color)
         }

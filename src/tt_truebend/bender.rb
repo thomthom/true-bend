@@ -25,6 +25,25 @@ module TT::Plugins::TrueBend
     include InstanceHelper
     include ViewConstants
 
+    # The start and the end of each piece of the edges that SketchUp shows, in
+    # world coordinates.
+    #
+    # @!attribute regular
+    #   @return [Array<Geom::Point3d>]
+    # @!attribute hidden
+    #   @return [Array<Geom::Point3d>] The pieces of the edges that are
+    #     hidden, or in a hidden instance.
+    # @!attribute soft
+    #   @return [Array<Geom::Point3d>] The pieces of the soft edges.
+    VisibleEdgePoints = Struct.new(:regular, :hidden, :soft)
+
+    # The line stipples that SketchUp draws the edges with.
+    EDGE_STIPPLES = {
+      regular: STIPPLE_SOLID,
+      hidden: STIPPLE_DOTTED,
+      soft: STIPPLE_SHORT_DASH,
+    }.freeze
+
     attr_reader :segment, :direction
     attr_accessor :segmented, :soft_smooth
 
@@ -357,11 +376,13 @@ module TT::Plugins::TrueBend
 
       # Projected mesh
       planes = slicing_planes(@segmenter)
-      mesh_points = visible_edge_points
-      bent_mesh = bend_mesh(mesh_points, projection, convex?, segment_angle)
+      edge_points = visible_edge_points
+      EDGE_STIPPLES.each { |kind, stipple|
+        bent_mesh = bend_mesh(edge_points[kind], projection, convex?, segment_angle)
+        draw_mesh(view, bent_mesh, 'maroon', stipple)
+      }
 
-      draw_mesh(view, bent_mesh, 'maroon')
-
+      mesh_points = edge_points.to_a.flatten(1)
       draw_debug_global_mesh(view, mesh_points)
       draw_debug_local_mesh(view, mesh_points, @instance.transformation.inverse)
       draw_debug_planes(view, planes, world_to_segment_space)
@@ -440,15 +461,26 @@ module TT::Plugins::TrueBend
       @sliced_edges ||= Slicer.new(slicing_planes(@segmenter)).slice_edges(@instance)
     end
 
-    # @return [Array<Geom::Point3d>] The start and the end of each piece of
-    #   the edges that SketchUp shows, in world coordinates.
+    # @return [VisibleEdgePoints]
     def visible_edge_points
       visibility = EntityVisibility.new(@instance.model)
-      points = []
+      edge_points = VisibleEdgePoints.new([], [], [])
       sliced_edges.each { |sliced|
-        points.concat(sliced.points) if visibility.visible?(sliced.edge, sliced.instances)
+        edge = sliced.edge
+        instances = sliced.instances
+        next unless visibility.visible?(edge, instances)
+
+        # SketchUp draws an edge that is both soft and hidden as a soft edge.
+        kind = if edge.soft?
+                 :soft
+               elsif visibility.shown_although_hidden?(edge, instances)
+                 :hidden
+               else
+                 :regular
+               end
+        edge_points[kind].concat(sliced.points)
       }
-      points
+      edge_points
     end
 
     private

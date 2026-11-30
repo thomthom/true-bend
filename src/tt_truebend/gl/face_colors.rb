@@ -9,6 +9,10 @@ module TT::Plugins::TrueBend
     HIDDEN_LINE = 1
     MONOCHROME = 5
 
+    # How opaque a face that SketchUp shows as hidden geometry is, compared to
+    # the other faces.
+    HIDDEN_GEOMETRY_OPACITY = 0.5
+
     # The material and the tag that the faces of an instance inherit from the
     # instance when they have none of their own.
     #
@@ -32,6 +36,7 @@ module TT::Plugins::TrueBend
       # Hash key to group triangles by.
       @colors_by_rgba = {}
       @colors_by_source = {}
+      @hidden_geometry_colors = {}.compare_by_identity
       @default_front_color = shared_color(options['FaceFrontColor'])
       @default_back_color = shared_color(options['FaceBackColor'])
       @background_color = shared_color(options['BackgroundColor'])
@@ -74,6 +79,17 @@ module TT::Plugins::TrueBend
         front ? material_color(front) : @default_front_color,
         back ? material_color(back) : @default_back_color,
       ]
+    end
+
+    # @param [Sketchup::Color] color A colour from {#colors_of}.
+    # @return [Sketchup::Color] The colour for a face that SketchUp shows as
+    #   hidden geometry. The same object is returned for equal colours.
+    def hidden_geometry_color(color)
+      @hidden_geometry_colors[color] ||= begin
+        alpha = (color.alpha * HIDDEN_GEOMETRY_OPACITY).floor
+        rgba = [color.red, color.green, color.blue, alpha]
+        @colors_by_rgba[rgba] ||= Sketchup::Color.new(*rgba)
+      end
     end
 
     private

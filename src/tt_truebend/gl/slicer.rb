@@ -84,9 +84,6 @@ module TT::Plugins::TrueBend
     # Slices the edges of the instance and of the instances nested in it,
     # whether SketchUp shows the edge or not. It doesn't change the model.
     #
-    # Soft edges are left out. SketchUp only shows them when the view shows
-    # hidden geometry.
-    #
     # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
     # @return [Array<SlicedEdge>] In the coordinates the instance is placed
     #   in.
@@ -109,8 +106,6 @@ module TT::Plugins::TrueBend
       transformation *= instance.transformation
       definition(instance).entities.each { |entity|
         if entity.is_a?(Sketchup::Edge)
-          next if entity.soft?
-
           segment = Segment.new(entity.start.position, entity.end.position)
           segment.transform!(transformation)
           points = slice_segments([segment], @planes).flat_map(&:points)
