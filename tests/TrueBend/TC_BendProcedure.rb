@@ -205,6 +205,76 @@ module TT::Plugins::TrueBend
         assert_same_points(solid_corners(axis), positions(child_definition.entities))
       end
 
+      # @return [Sketchup::Group] A group that contains two instances of a
+      #   component of the test solid, next to each other.
+      def create_group_of_components
+        group = Sketchup.active_model.entities.add_group
+        child = create_solid(BendAxes::X, entities: group.entities).to_component
+        beside = Geom::Transformation.translation(Geom::Vector3d.new(0, 300.mm, 0))
+        group.entities.add_instance(child.definition, beside)
+        group
+      end
+
+      # @param [Sketchup::Entities] entities
+      # @return [Array<Sketchup::ComponentDefinition>]
+      def nested_definitions(entities)
+        entities.grep(Sketchup::ComponentInstance).map(&:definition)
+      end
+
+      def test_generating_again_leaves_no_unused_definitions
+        definition = bend_as_component(create_group_of_components)
+        definitions = Sketchup.active_model.definitions
+        # SketchUp removes the definitions of erased groups by itself, some
+        # time after they are erased.
+        component_count = definitions.count { |nested| !nested.group? }
+
+        [30, 40, 50].each { |degrees| change_parameters(definition, angle: degrees.degrees) }
+
+        assert_empty(definitions.select { |nested| nested.instances.empty? }.map(&:name))
+        assert_equal(component_count, definitions.count { |nested| !nested.group? })
+      end
+
+      def test_generating_again_keeps_the_definitions_of_the_source
+        group = create_group_of_components
+        child_definition = nested_definitions(group.entities).first
+        far_away = Geom::Transformation.translation(Geom::Vector3d.new(0, 0, 5000.mm))
+        elsewhere = Sketchup.active_model.entities.add_instance(child_definition, far_away)
+        definition = bend_as_component(group)
+
+        change_parameters(definition, angle: 30.degrees)
+
+        assert(child_definition.valid?)
+        assert(elsewhere.valid?)
+        assert_equal([child_definition] * 2, nested_definitions(definition.control_entities))
+        assert_same_points(solid_corners(BendAxes::X), positions(child_definition.entities))
+      end
+
+      # Without a bend the instances in the output are not made unique, and
+      # are instances of the definitions that the source uses.
+      def test_generating_again_after_no_bend_keeps_the_definitions_of_the_source
+        group = create_group_of_components
+        child_definition = nested_definitions(group.entities).first
+        definition = bend_as_component(group, angle: 0.0)
+
+        change_parameters(definition, angle: 30.degrees)
+
+        assert(child_definition.valid?)
+        assert_equal([child_definition] * 2, nested_definitions(definition.control_entities))
+      end
+
+      def test_generating_again_keeps_definitions_that_a_unique_copy_uses
+        definition = bend_as_component(create_group_of_components)
+        beside = Geom::Transformation.translation(Geom::Vector3d.new(0, 2000.mm, 0))
+        copy = Sketchup.active_model.entities.add_instance(definition, beside).make_unique
+        copy_definitions = nested_definitions(copy.definition.entities)
+
+        change_parameters(definition, angle: 30.degrees)
+
+        assert_equal(2, copy_definitions.size)
+        assert(copy_definitions.all?(&:valid?), 'Definitions in the output of the copy')
+        assert_equal(copy_definitions, nested_definitions(copy.definition.entities))
+      end
+
       INVALID_PARAMETERS = {
         'an_angle_that_is_not_a_number' => { angle: 'much' },
         'an_angle_beyond_a_full_circle' => { angle: 361.degrees },

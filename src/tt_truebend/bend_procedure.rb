@@ -1,5 +1,6 @@
 require 'json'
 
+require 'tt_truebend/helpers/instance'
 require 'tt_truebend/tools/truebend_menu'
 require 'tt_truebend/tools/truebend_options'
 require 'tt_truebend/bend_axes'
@@ -14,6 +15,8 @@ module TT::Plugins::TrueBend
     # that the component was made from. The bend is made in the coordinates of
     # the component definition.
     class BendProcedure < Sketchup::Procedure
+
+      include InstanceHelper
 
       # SketchUp stores the identifier in every model that uses the procedure.
       ID = 'thomthom.truebend.bend'.freeze
@@ -122,6 +125,7 @@ module TT::Plugins::TrueBend
         parameters = args[:parameters]
         source = definition.control_entities
         output = definition.entities
+        remove_output_definitions(definition, args[:model])
         output.clear!
         errors = validate(model: args[:model], control_entities: source, parameters: parameters)
         return errors unless errors == true
@@ -140,6 +144,55 @@ module TT::Plugins::TrueBend
       end
 
       private
+
+      # Bending makes the nested instances unique, which adds definitions to
+      # the model each time the output is generated. SketchUp removes a group
+      # definition that has no instances left, but not a component definition.
+      #
+      # @param [Sketchup::ComponentDefinition] definition
+      # @param [Sketchup::Model] model
+      def remove_output_definitions(definition, model)
+        output_definitions(definition).each { |nested|
+          model.definitions.remove(nested) if nested.valid? && !nested.group?
+        }
+      end
+
+      # @param [Sketchup::ComponentDefinition] definition
+      # @return [Array<Sketchup::ComponentDefinition>] The definitions, of
+      #   groups and of components, that nothing but the output uses.
+      def output_definitions(definition)
+        output_instances = definition.entities.select { |entity| instance?(entity) }
+        candidates = definitions_in(definition.entities)
+        exclusive = []
+        # A definition is only used by the output if each of its instances is
+        # in the output, or in a definition that is only used by the output.
+        loop {
+          found = (candidates - exclusive).select { |candidate|
+            candidate.instances.all? { |instance|
+              output_instances.include?(instance) || exclusive.include?(instance.parent)
+            }
+          }
+          break if found.empty?
+
+          exclusive.concat(found)
+        }
+        exclusive
+      end
+
+      # @param [Sketchup::Entities] entities
+      # @param [Array<Sketchup::ComponentDefinition>] found
+      # @return [Array<Sketchup::ComponentDefinition>] The definitions of the
+      #   instances in the entities, and of the instances nested in those.
+      def definitions_in(entities, found = [])
+        entities.each { |entity|
+          next unless instance?(entity)
+          next if found.include?(entity.definition)
+
+          found << entity.definition
+          definitions_in(entity.definition.entities, found)
+        }
+        found
+      end
 
       # SketchUp is in the middle of an operation while it runs the procedure,
       # and the error dialog is modal on macOS, so the dialog is opened once
