@@ -1,4 +1,5 @@
 require 'tt_truebend/gl/preview_triangle'
+require 'tt_truebend/helpers/entity_visibility'
 require 'tt_truebend/helpers/instance'
 
 module TT::Plugins::TrueBend
@@ -78,8 +79,7 @@ module TT::Plugins::TrueBend
     end
 
     # Gives the triangles of the faces that SketchUp shows the colours of
-    # their face. It relies on `Sketchup::Model#drawing_element_visible?`,
-    # which was added in SketchUp 2020.
+    # their face.
     #
     # @param [Array<TriangulatedFace>] faces
     # @param [FaceColors] face_colors
@@ -87,21 +87,13 @@ module TT::Plugins::TrueBend
     def visible_triangles(faces, face_colors)
       return [] if faces.empty?
 
-      model = faces.first.face.model
-      active_path = model.active_path || []
+      visibility = EntityVisibility.new(faces.first.face.model)
       # The faces of one instance share their `instances` Array.
-      face_paths = {}.compare_by_identity
       inherited = {}.compare_by_identity
       triangles = []
       faces.each { |face|
         instances = face.instances
-        # Only faces are tested, because the method raises for a path that
-        # ends in an instance before SketchUp 2026. A face in a hidden
-        # instance is reported as not visible.
-        face_path = (face_paths[instances] ||= active_path + instances + [nil])
-        face_path[-1] = face.face
-        # rubocop:disable-next SketchupSuggestions/Compatibility
-        next unless model.drawing_element_visible?(face_path)
+        next unless visibility.visible?(face.face, instances)
 
         inherited[instances] ||= instances.inject(nil) { |outer, instance|
           face_colors.inherit(instance, outer)

@@ -7,6 +7,31 @@ module TT::Plugins::TrueBend
 
     include InstanceHelper
 
+    # The pieces that the planes slice one edge into.
+    class SlicedEdge
+
+      # @return [Sketchup::Edge]
+      attr_reader :edge
+
+      # @return [Array<Sketchup::ComponentInstance, Sketchup::Group>] The
+      #   instance that was sliced, followed by the nested instances that
+      #   lead to the edge.
+      attr_reader :instances
+
+      # @return [Array<Geom::Point3d>] The start and the end of each piece.
+      attr_reader :points
+
+      # @param [Sketchup::Edge] edge
+      # @param [Array<Sketchup::ComponentInstance, Sketchup::Group>] instances
+      # @param [Array<Geom::Point3d>] points
+      def initialize(edge, instances, points)
+        @edge = edge
+        @instances = instances
+        @points = points
+      end
+
+    end # class
+
     def initialize(planes = [])
       @planes = planes
     end
@@ -56,24 +81,45 @@ module TT::Plugins::TrueBend
       slice_group.erase!
     end
 
-    # @param [Sketchup::Entities] entities
-    # @param [Geom::Transformation] transformation
-    # @return [Array<Geom::Point3d>]
-    def segment_points(entities, transformation = IDENTITY)
-      original_segments = edge_segments(entities, transformation)
-      segments = slice_segments(original_segments, @planes)
-      points = segments.map(&:points).flatten
-      # Child instances:
-      entities.each { |entity|
-        next unless instance?(entity)
-
-        tr = transformation * entity.transformation
-        points.concat(segment_points(definition(entity).entities, tr))
-      }
-      points
+    # Slices the edges of the instance and of the instances nested in it,
+    # whether SketchUp shows the edge or not. It doesn't change the model.
+    #
+    # Soft edges are left out. SketchUp only shows them when the view shows
+    # hidden geometry.
+    #
+    # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
+    # @return [Array<SlicedEdge>] In the coordinates the instance is placed
+    #   in.
+    def slice_edges(instance)
+      sliced_edges = []
+      add_sliced_edges(sliced_edges, [instance], IDENTITY)
+      sliced_edges
     end
 
     private
+
+    # @param [Array<SlicedEdge>] sliced_edges The edges of the instance are
+    #   appended to this.
+    # @param [Array<Sketchup::ComponentInstance, Sketchup::Group>] instances
+    #   The instance, preceded by the instances it is nested in.
+    # @param [Geom::Transformation] transformation Converts the coordinates
+    #   the instance is placed in to the coordinates of the sliced edges.
+    def add_sliced_edges(sliced_edges, instances, transformation)
+      instance = instances.last
+      transformation *= instance.transformation
+      definition(instance).entities.each { |entity|
+        if entity.is_a?(Sketchup::Edge)
+          next if entity.soft?
+
+          segment = Segment.new(entity.start.position, entity.end.position)
+          segment.transform!(transformation)
+          points = slice_segments([segment], @planes).flat_map(&:points)
+          sliced_edges << SlicedEdge.new(entity, instances, points)
+        elsif instance?(entity)
+          add_sliced_edges(sliced_edges, instances + [entity], transformation)
+        end
+      }
+    end
 
     # @param [Sketchup::Entities] entities
     # @param [Geom::Transformation] transformation
@@ -111,17 +157,6 @@ module TT::Plugins::TrueBend
         intersect_planes(ents, tr, plane_entities, &block)
       }
       nil
-    end
-
-    def edge_segments(entities, transformation, _wysiwyg: true)
-      edges = entities.grep(Sketchup::Edge).reject { |edge|
-        edge.hidden? || edge.soft? || !edge.layer.visible?
-      }
-      edges.map { |edge|
-        segment = Segment.new(edge.start.position, edge.end.position)
-        segment.transform!(transformation)
-        segment
-      }
     end
 
     def slice_segments(segments, planes)

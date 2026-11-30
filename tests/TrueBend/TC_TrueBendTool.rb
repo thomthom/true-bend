@@ -1402,6 +1402,36 @@ module TT::Plugins::TrueBend
       end
 
       # @param [TrueBendTool] tool
+      # @return [Array<Geom::Point3d>] The points of the lines that the tool
+      #   draws for the bent edges.
+      def drawn_edge_points(tool)
+        view = RecordingViewSpy.new(Sketchup.active_model.active_view)
+        without_user_feedback { tool.draw(view) }
+        edge_color = view.calls.index { |name, arguments, _|
+          name == :drawing_color= && arguments[0] == 'maroon'
+        }
+        return [] if edge_color.nil?
+
+        name, arguments, = view.calls[edge_color + 1]
+        assert_equal([:draw, GL_LINES], [name, arguments[0]])
+        arguments[1]
+      end
+
+      def test_draw_leaves_out_the_edges_of_an_instance_that_was_hidden_since_the_previous_redraw
+        instance = create_solid(X)
+        nested = create_solid(X, entities: instance.entities)
+        tool = TrueBendTool.new(instance)
+        bender_of(tool).distance = 127.mm
+        with_nested = drawn_edge_points(tool).size
+
+        nested.hidden = true
+        without_nested = drawn_edge_points(tool).size
+
+        refute_equal(0, without_nested)
+        assert_equal(with_nested, without_nested * 2)
+      end
+
+      # @param [TrueBendTool] tool
       # @return [String] The tooltip the tool leaves on the view when it draws.
       def tooltip_after_draw(tool)
         view = ViewSpy.new(Sketchup.active_model.active_view)

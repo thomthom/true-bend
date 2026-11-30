@@ -9,6 +9,7 @@ require 'tt_truebend/gl/grid'
 require 'tt_truebend/gl/slicer'
 require 'tt_truebend/gl/subdivided_segment'
 require 'tt_truebend/helpers/edge'
+require 'tt_truebend/helpers/entity_visibility'
 require 'tt_truebend/helpers/instance'
 require 'tt_truebend/geom/polar_projection'
 require 'tt_truebend/geom/segment'
@@ -69,9 +70,9 @@ module TT::Plugins::TrueBend
       # original shape to the bent shape. `@grid` represent the original mesh.
       @grid = create_grid
 
-      # See {#sliced_faces} and {#sliced_mesh}.
+      # See {#sliced_faces} and {#sliced_edges}.
       @sliced_faces = nil
-      @sliced_mesh = nil
+      @sliced_edges = nil
     end
 
     # @return [nil]
@@ -107,7 +108,7 @@ module TT::Plugins::TrueBend
       @segmenter.subdivisions = value
       @grid.x_subdivs = value
       @sliced_faces = nil
-      @sliced_mesh = nil
+      @sliced_edges = nil
     end
 
     # @param [Geom::Vector3d] direction
@@ -200,7 +201,7 @@ module TT::Plugins::TrueBend
 
       transform_polar(entities, instance.transformation)
       @sliced_faces = nil
-      @sliced_mesh = nil
+      @sliced_edges = nil
 
       instance
     end
@@ -356,7 +357,7 @@ module TT::Plugins::TrueBend
 
       # Projected mesh
       planes = slicing_planes(@segmenter)
-      mesh_points = sliced_mesh
+      mesh_points = visible_edge_points
       bent_mesh = bend_mesh(mesh_points, projection, convex?, segment_angle)
 
       draw_mesh(view, bent_mesh, 'maroon')
@@ -434,10 +435,20 @@ module TT::Plugins::TrueBend
     # They are kept from one redraw to the next like {#sliced_faces}, and for
     # the same reason.
     #
-    # @return [Array<Geom::Point3d>] The start and the end of each piece of an
-    #   edge, in world coordinates.
-    def sliced_mesh
-      @sliced_mesh ||= slice_mesh(@instance, slicing_planes(@segmenter))
+    # @return [Array<Slicer::SlicedEdge>] In world coordinates.
+    def sliced_edges
+      @sliced_edges ||= Slicer.new(slicing_planes(@segmenter)).slice_edges(@instance)
+    end
+
+    # @return [Array<Geom::Point3d>] The start and the end of each piece of
+    #   the edges that SketchUp shows, in world coordinates.
+    def visible_edge_points
+      visibility = EntityVisibility.new(@instance.model)
+      points = []
+      sliced_edges.each { |sliced|
+        points.concat(sliced.points) if visibility.visible?(sliced.edge, sliced.instances)
+      }
+      points
     end
 
     private
@@ -462,15 +473,6 @@ module TT::Plugins::TrueBend
       # angle over the whole range, which a binary search requires.
       range = 0.0..MAX_SAGITTA_ANGLE
       range.bsearch { |angle| sagitta_for(angle) >= sagitta } || MAX_SAGITTA_ANGLE
-    end
-
-    # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
-    # @param [Array<Array(Geom::Point3d, Geom::Vector3d)>] planes
-    # @return [Array<Geom::Point3d>]
-    def slice_mesh(instance, planes)
-      slicer = Slicer.new(planes)
-      entities = definition(instance).entities
-      slicer.segment_points(entities, instance.transformation)
     end
 
     # @param [Array<Geom::Point3d>] mesh_points

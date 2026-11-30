@@ -1015,24 +1015,41 @@ module TT::Plugins::TrueBend
         assert_operator(sliced_triangle_count(bender), :>, coarse)
       end
 
-      def test_sliced_mesh_is_kept_while_the_bend_changes
+      def test_sliced_edges_are_kept_while_the_bend_changes
         bender = bending_solid
-        sliced = bender.sliced_mesh
+        sliced = bender.sliced_edges
         refute_empty(sliced)
 
         bender.angle = 45.degrees
+        bender.visible_edge_points
 
-        assert_same(sliced, bender.sliced_mesh)
+        assert_same(sliced, bender.sliced_edges)
       end
 
-      def test_sliced_mesh_is_sliced_again_when_the_number_of_segments_changes
+      def test_sliced_edges_are_sliced_again_when_the_number_of_segments_changes
         bender = bending_solid
         bender.subdivisions = 4
-        coarse = bender.sliced_mesh.size
+        coarse = bender.visible_edge_points.size
 
         bender.subdivisions = 8
 
-        assert_operator(bender.sliced_mesh.size, :>, coarse)
+        assert_operator(bender.visible_edge_points.size, :>, coarse)
+      end
+
+      def test_visible_edge_points_are_the_pieces_of_the_edges_that_sketchup_shows
+        bender = bending_solid
+        instance = bender.instance_variable_get(:@instance)
+        nested = create_solid(BendAxes::X, entities: instance.entities)
+        all = bender.sliced_edges.inject(0) { |sum, sliced| sum + sliced.points.size }
+        in_nested = bender.sliced_edges.inject(0) { |sum, sliced|
+          sliced.instances.last == nested ? sum + sliced.points.size : sum
+        }
+        refute_equal(0, in_nested)
+        assert_equal(all, bender.visible_edge_points.size, 'Before')
+
+        nested.hidden = true
+
+        assert_equal(all - in_nested, bender.visible_edge_points.size, 'After')
       end
 
       def test_bent_triangles_follow_changes_made_after_the_previous_preview
