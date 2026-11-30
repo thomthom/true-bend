@@ -510,6 +510,85 @@ module TT::Plugins::TrueBend
         assert(bender.convex?)
       end
 
+      def test_bend_by_angle_bends_towards_the_normal
+        bender = create_bender
+
+        bender.bend_by_angle(90.degrees)
+
+        assert_in_delta(90.degrees, bender.angle, 1.0e-9)
+        assert_vector(Geom::Vector3d.new(0, -100.0 / Math::PI / 4.0, 0), bender.direction)
+        assert(bender.concave?)
+      end
+
+      def test_bend_by_angle_negative_bends_away_from_the_normal
+        bender = create_bender
+
+        bender.bend_by_angle(-90.degrees)
+
+        assert_in_delta(90.degrees, bender.angle, 1.0e-9)
+        assert_vector(Geom::Vector3d.new(0, 100.0 / Math::PI / 4.0, 0), bender.direction)
+        assert(bender.convex?)
+      end
+
+      def test_bend_by_angle_replaces_the_direction_of_the_bend
+        bender = create_bender
+        bender.bend(Geom::Vector3d.new(0, 2, 0))
+
+        bender.bend_by_angle(90.degrees)
+
+        assert_vector(Geom::Vector3d.new(0, -100.0 / Math::PI / 4.0, 0), bender.direction)
+        assert(bender.concave?)
+      end
+
+      def test_bend_by_angle_stops_at_a_full_circle
+        bender = create_bender
+
+        bender.bend_by_angle(540.degrees)
+
+        assert_in_delta(360.degrees, bender.angle, 1.0e-9)
+        assert_in_delta(100.0 / Math::PI, bender.distance.to_f, TOLERANCE)
+      end
+
+      def test_bend_by_angle_of_zero_removes_the_bend
+        bender = create_bender
+        bender.bend(Geom::Vector3d.new(0, -5, 0))
+
+        bender.bend_by_angle(0.0)
+
+        refute(bender.bending?)
+        refute(bender.can_bend?)
+      end
+
+      # Bends the test solid by an angle and checks every vertex of the result
+      # against where a true circular bend of that angle puts it.
+      #
+      # @param [Boolean] towards Whether to bend towards or away from the face
+      #   the bend is set up for.
+      def assert_bend_by_angle_is_a_true_bend(towards)
+        axis = BendAxes::X
+        instance = create_solid(axis)
+        axes = BendAxes.along(instance, axis).first
+        centre_direction = towards ? axes.normal : axes.normal.reverse
+        expected = true_bend(sliced_solid_points(axis), axes.segment.points, centre_direction,
+                             60.degrees)
+
+        # The drag given here bends to the other side. Bending by the angle
+        # replaces that bend.
+        bent = commit_bend(instance, axes, drag_vector(axes, !towards)) { |bender|
+          bender.bend_by_angle(towards ? 60.degrees : -60.degrees)
+        }
+
+        assert_same_points(expected, world_positions(bent))
+      end
+
+      def test_commit_bend_by_angle_towards_the_normal
+        assert_bend_by_angle_is_a_true_bend(true)
+      end
+
+      def test_commit_bend_by_angle_away_from_the_normal
+        assert_bend_by_angle_is_a_true_bend(false)
+      end
+
       # @param [Float] length The length of the reference segment.
       # @param [Float] radius
       # @return [Float] The bend distance that gives the radius.

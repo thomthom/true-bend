@@ -146,6 +146,20 @@ module TT::Plugins::TrueBend
       nil
     end
 
+    # Bends by the given angle, regardless of the current bend. A positive
+    # angle bends towards the normal and a negative angle away from it. The
+    # bend is clamped to a full circle.
+    #
+    # @param [Float] angle Angle in radians.
+    # @return [nil]
+    def bend_by_angle(angle)
+      return reset if angle.zero?
+
+      direction = angle < 0 ? @normal.reverse : @normal.clone
+      direction.length = max_bend_distance * (angle.abs / TAU)
+      bend(direction)
+    end
+
     # Copies the angle and the bend side (concave or convex) of another bender.
     #
     # @param [Bender] other
