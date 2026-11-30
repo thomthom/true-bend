@@ -1,0 +1,224 @@
+require 'json'
+
+require 'tt_truebend/tools/truebend_menu'
+require 'tt_truebend/tools/truebend_options'
+require 'tt_truebend/bend_axes'
+require 'tt_truebend/bender'
+
+module TT::Plugins::TrueBend
+  # Procedural components were added in SketchUp 2027. Older versions load this
+  # file as well, and define nothing.
+  if defined?(Sketchup::Procedure)
+
+    # Generates the geometry of a procedural component by bending the geometry
+    # that the component was made from. The bend is made in the coordinates of
+    # the component definition.
+    class BendProcedure < Sketchup::Procedure
+
+      # SketchUp stores the identifier in every model that uses the procedure.
+      ID = 'thomthom.truebend.bend'.freeze
+      VERSION = 1
+
+      MIN_SEGMENTS = 2
+      # SketchUp generates the bend as soon as a number is entered. The limit
+      # keeps a mistyped number from generating a bend that takes very long.
+      MAX_SEGMENTS = 999
+
+      # The geometry is not bent further than a full circle.
+      MAX_ANGLE = Bender::TAU
+      # A full circle that is converted from degrees can exceed `MAX_ANGLE` by
+      # a rounding error.
+      ANGLE_TOLERANCE = 1.0e-9
+
+      # The axis the geometry is bent along, by the value of the `axis`
+      # parameter.
+      AXES = {
+        'x' => BendAxes::X,
+        'y' => BendAxes::Y,
+        'z' => BendAxes::Z,
+      }.freeze
+
+      # The face of the bounds that a positive angle bends the geometry
+      # towards, by the value of the `face` parameter.
+      FACES = {
+        'front' => BendAxes::FRONT,
+        'right' => BendAxes::RIGHT,
+        'top'   => BendAxes::TOP,
+      }.freeze
+
+      ERROR_TITLE = 'Unable to Bend'.freeze
+
+      # Registers the procedure with SketchUp the first time it is called.
+      #
+      # @return [BendProcedure]
+      def self.registered
+        @registered ||= new.tap { |procedure| Sketchup.register_procedure(procedure) }
+      end
+
+      def initialize
+        # SketchUp shows the description when the procedure of a component is
+        # not available.
+        super(id: ID, description: EXTENSION[:name], version: VERSION)
+      end
+
+      # The axis and the face are parameters without a widget.
+      #
+      # @param [Hash] _args
+      # @return [String] JSON
+      def declare_params_and_ui(_args)
+        hints = TrueBendOptions::OPTION_HINTS
+        widgets = {
+          'angle'       => {
+            'widgetType' => 'text',
+            'valueType'  => 'angle',
+            'label'      => 'Angle',
+          },
+          'segments'    => {
+            'widgetType' => 'text',
+            'valueType'  => 'int',
+            'label'      => 'Segments',
+            'minValue'   => MIN_SEGMENTS,
+            'maxValue'   => MAX_SEGMENTS,
+          },
+          'segmented'   => {
+            'widgetType'  => 'checkbox',
+            'label'       => 'Segmented',
+            'description' => hints[:segmented],
+          },
+          'soft_smooth' => {
+            'widgetType'  => 'checkbox',
+            'label'       => 'Soften/Smooth',
+            'description' => hints[:soft_smooth],
+          },
+        }
+        ::JSON.generate(widgets)
+      end
+
+      # @param [Hash] args
+      # @return [Hash{String => Hash}]
+      def get_widget_states(args)
+        # A bend that is not segmented is always soft and smooth.
+        { 'soft_smooth' => { enabled: args[:parameters][:segmented] == true } }
+      end
+
+      # @param [Hash] args
+      # @return [true, Array<Hash>]
+      def validate(args)
+        parameters = args[:parameters]
+        errors = parameter_errors(parameters)
+        if errors.empty? && !length_along?(args[:control_entities], AXES[parameters[:axis]])
+          axis_name = TrueBendMenu::AXIS_NAMES[AXES[parameters[:axis]]].downcase
+          errors << "The geometry has no length along its #{axis_name}."
+        end
+        return true if errors.empty?
+
+        errors.map { |description| { title: ERROR_TITLE, description: description } }
+      end
+
+      # @param [Hash] args
+      # @return [true, Array<Hash>]
+      def run(args)
+        definition = args[:definition]
+        parameters = args[:parameters]
+        source = definition.control_entities
+        output = definition.entities
+        output.clear!
+        errors = validate(model: args[:model], control_entities: source, parameters: parameters)
+        return errors unless errors == true
+
+        # The bender bends an instance, so the source is bent as a group.
+        group = output.add_group
+        group.entities.add_copy(source.to_a)
+        bender = create_bender(group, parameters)
+        group = bender.commit if bender.can_bend?
+        group.explode
+        true
+      rescue Exception => exception
+        output.clear! if output
+        report_later(exception)
+        [{ title: ERROR_TITLE, description: exception.message }]
+      end
+
+      private
+
+      # SketchUp is in the middle of an operation while it runs the procedure,
+      # and the error dialog is modal on macOS, so the dialog is opened once
+      # the procedure has returned.
+      #
+      # @param [Exception] exception
+      def report_later(exception)
+        UI.start_timer(0, false) { ERROR_REPORTER.handle(exception) }
+      end
+
+      # @param [Hash{Symbol => Object}] parameters
+      # @return [Array<String>] What is wrong with the parameters.
+      def parameter_errors(parameters)
+        errors = [
+          angle_error(parameters[:angle]),
+          axis_and_face_error(parameters[:axis], parameters[:face]),
+          segments_error(parameters[:segments]),
+        ]
+        [:segmented, :soft_smooth].each { |name|
+          next if [true, false].include?(parameters[name])
+
+          errors << "The #{name} parameter must be true or false."
+        }
+        errors.compact
+      end
+
+      # @param [Object] angle
+      # @return [String, nil]
+      def angle_error(angle)
+        return 'The angle must be a number.' unless angle.is_a?(Numeric) && angle.to_f.finite?
+        return nil if angle.abs <= MAX_ANGLE + ANGLE_TOLERANCE
+
+        'The angle must be no more than a full circle.'
+      end
+
+      # @param [Object] segments
+      # @return [String, nil]
+      def segments_error(segments)
+        return nil if segments.is_a?(Integer) && segments.between?(MIN_SEGMENTS, MAX_SEGMENTS)
+
+        "The number of segments must be a whole number from #{MIN_SEGMENTS} to #{MAX_SEGMENTS}."
+      end
+
+      # @param [Object] axis
+      # @param [Object] face
+      # @return [String, nil]
+      def axis_and_face_error(axis, face)
+        return "The axis must be one of #{AXES.keys.join(', ')}." unless AXES.key?(axis)
+        return "The face must be one of #{FACES.keys.join(', ')}." unless FACES.key?(face)
+        return nil if BendAxes::FACES[AXES[axis]].include?(FACES[face])
+
+        "The geometry cannot bend along the #{axis} axis towards its #{face}."
+      end
+
+      # @param [Sketchup::Entities] entities
+      # @param [Integer] axis `BendAxes::X`, `BendAxes::Y` or `BendAxes::Z`
+      def length_along?(entities, axis)
+        bounds = entities.bounds
+        return false if bounds.empty?
+
+        extent = Geom::Vector3d.new(0, 0, 0)
+        extent[axis] = bounds.max[axis] - bounds.min[axis]
+        extent.valid?
+      end
+
+      # @param [Sketchup::Group] group
+      # @param [Hash{Symbol => Object}] parameters
+      # @return [Bender]
+      def create_bender(group, parameters)
+        axes = BendAxes.new(group, AXES[parameters[:axis]], FACES[parameters[:face]])
+        bender = Bender.new(group, axes.segment, axes.normal)
+        bender.subdivisions = parameters[:segments]
+        bender.segmented = parameters[:segmented]
+        bender.soft_smooth = parameters[:soft_smooth]
+        bender.bend_by_angle(parameters[:angle])
+        bender
+      end
+
+    end # class
+
+  end
+end # module

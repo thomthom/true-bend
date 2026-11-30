@@ -27,6 +27,8 @@ AllCops:
 
 SketchupSuggestions/Compatibility:
   Exclude:
+  # The procedure is only defined in the SketchUp versions that support it.
+  - src/tt_truebend/bend_procedure.rb
   - src/tt_truebend/dpi.rb
 
 # In debug code the encoding bug in Ruby isn't a big issue.

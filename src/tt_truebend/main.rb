@@ -3,6 +3,7 @@ require 'sketchup'
 require 'tt_truebend/helpers/instance'
 require 'tt_truebend/tools/truebend'
 require 'tt_truebend/app_settings'
+require 'tt_truebend/bend_procedure'
 require 'tt_truebend/command'
 require 'tt_truebend/debug'
 
@@ -32,6 +33,10 @@ module TT::Plugins::TrueBend
     end
     file_loaded(__FILE__)
   end
+
+  # A model that is opened before the procedure is registered treats the
+  # procedure as not available.
+  BendProcedure.registered if defined?(BendProcedure)
 
   extend InstanceHelper
 
