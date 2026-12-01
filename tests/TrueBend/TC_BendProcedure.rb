@@ -148,6 +148,30 @@ module TT::Plugins::TrueBend
         assert_same_points(solid_corners(BendAxes::X), positions(definition.entities))
       end
 
+      def test_angle_beyond_a_full_circle_bends_a_full_circle
+        full_circle = bend_as_component(create_solid(BendAxes::X), angle: 360.degrees)
+
+        definition = bend_as_component(create_solid(BendAxes::X), angle: 400.degrees)
+
+        assert_same_points(positions(full_circle.entities), positions(definition.entities))
+      end
+
+      def test_very_large_angle_bends_a_full_circle
+        full_circle = bend_as_component(create_solid(BendAxes::X), angle: 360.degrees)
+
+        definition = bend_as_component(create_solid(BendAxes::X), angle: 1.0e308)
+
+        assert_same_points(positions(full_circle.entities), positions(definition.entities))
+      end
+
+      def test_negative_angle_beyond_a_full_circle_bends_a_full_circle_the_other_way
+        full_circle = bend_as_component(create_solid(BendAxes::X), angle: -360.degrees)
+
+        definition = bend_as_component(create_solid(BendAxes::X), angle: -400.degrees)
+
+        assert_same_points(positions(full_circle.entities), positions(definition.entities))
+      end
+
       def test_not_segmented_puts_every_vertex_on_the_arc
         axis = BendAxes::X
         group = create_solid(axis)
@@ -316,8 +340,6 @@ module TT::Plugins::TrueBend
 
       INVALID_PARAMETERS = {
         'an_angle_that_is_not_a_number' => { angle: 'much' },
-        'an_angle_beyond_a_full_circle' => { angle: 361.degrees },
-        'a_negative_angle_beyond_a_full_circle' => { angle: -361.degrees },
         'an_unknown_axis' => { axis: 'w' },
         'an_unknown_face' => { face_x: 'left' },
         'a_face_the_axis_runs_through' => { face_x: 'right' },

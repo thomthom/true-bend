@@ -26,12 +26,6 @@ module TT::Plugins::TrueBend
       # SketchUp generates the bend as soon as a number is entered.
       MAX_SEGMENTS = Bender::MAX_SUBDIVISIONS
 
-      # The geometry is not bent further than a full circle.
-      MAX_ANGLE = Bender::TAU
-      # A full circle that is converted from degrees can exceed `MAX_ANGLE` by
-      # a rounding error.
-      ANGLE_TOLERANCE = 1.0e-9
-
       # The axis the geometry is bent along, by the value of the `axis`
       # parameter.
       AXES = {
@@ -393,10 +387,9 @@ module TT::Plugins::TrueBend
       # @param [Object] angle
       # @return [String, nil]
       def angle_error(angle)
-        return 'The angle must be a number.' unless angle.is_a?(Numeric) && angle.to_f.finite?
-        return nil if angle.abs <= MAX_ANGLE + ANGLE_TOLERANCE
+        return nil if angle.is_a?(Numeric) && angle.to_f.finite?
 
-        'The angle must be no more than a full circle.'
+        'The angle must be a number.'
       end
 
       # @param [Object] segments
@@ -502,7 +495,11 @@ module TT::Plugins::TrueBend
         bender.subdivisions = parameters[:segments]
         bender.segmented = parameters[:segmented]
         bender.soft_smooth = parameters[:soft_smooth]
-        bender.bend_by_angle(parameters[:angle])
+        # An angle beyond a full circle is not refused, for the same reason as
+        # an axis without length. It is clamped here, because the bender
+        # computes a distance from the angle, which overflows for a very large
+        # angle.
+        bender.bend_by_angle(parameters[:angle].clamp(-Bender::TAU, Bender::TAU))
       end
 
     end # class
