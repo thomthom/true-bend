@@ -611,7 +611,7 @@ module TT::Plugins::TrueBend
     def create_grid
       to_world = world_to_segment_space.inverse
       to_segment_space = world_to_segment_space * @instance.transformation
-      bounds = definition(@instance).bounds
+      bounds = source_bounds(@instance)
       corners = Array.new(8) { |i| bounds.corner(i).transform(to_segment_space) }
       y_min, y_max = corners.map(&:y).minmax
       z_min = corners.map(&:z).min
@@ -629,7 +629,7 @@ module TT::Plugins::TrueBend
     # @return [Geom::BoundingBox]
     def bent_bounds
       to_segment_space = world_to_segment_space * @instance.transformation
-      box = definition(@instance).bounds
+      box = source_bounds(@instance)
       box_corners = Array.new(8) { |index| box.corner(index).transform(to_segment_space) }
       x_min, x_max = box_corners.map(&:x).minmax
       y_min_max = box_corners.map(&:y).minmax

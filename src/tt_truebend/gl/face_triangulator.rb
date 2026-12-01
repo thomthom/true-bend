@@ -55,7 +55,7 @@ module TT::Plugins::TrueBend
     # @return [Array<TriangulatedFace>]
     def triangulate(instance, transformation = IDENTITY)
       faces = []
-      add_instance(faces, [instance], transformation)
+      add_faces(faces, source_entities(instance), [instance], transformation)
       faces
     end
 
@@ -112,20 +112,20 @@ module TT::Plugins::TrueBend
 
     private
 
-    # @param [Array<TriangulatedFace>] faces The faces of the instance are
+    # @param [Array<TriangulatedFace>] faces The faces in the entities are
     #   appended to this.
+    # @param [Sketchup::Entities] entities The geometry of an instance.
     # @param [Array<Sketchup::ComponentInstance, Sketchup::Group>] instances
     #   The instance, preceded by the instances it is nested in.
     # @param [Geom::Transformation] transformation Converts the coordinates
     #   the instance is placed in to the coordinates of the triangles.
-    def add_instance(faces, instances, transformation)
-      instance = instances.last
-      transformation *= instance.transformation
-      definition(instance).entities.each { |entity|
+    def add_faces(faces, entities, instances, transformation)
+      transformation *= instances.last.transformation
+      entities.each { |entity|
         if entity.is_a?(Sketchup::Face)
           faces << TriangulatedFace.new(entity, instances, face_triangles(entity, transformation))
         elsif instance?(entity)
-          add_instance(faces, instances + [entity], transformation)
+          add_faces(faces, definition(entity).entities, instances + [entity], transformation)
         end
       }
     end

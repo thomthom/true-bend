@@ -402,6 +402,35 @@ module TT::Plugins::TrueBend
         assert_equal({ 'soft_smooth' => { enabled: false } }, not_segmented)
       end
 
+      def test_generates_a_definition_that_it_has_bent
+        group = create_solid(BendAxes::X)
+        axes = BendAxes.along(group, BendAxes::X).first
+        bender = Bender.new(group, axes.segment, axes.normal)
+        bender.bend_by_angle(60.degrees)
+
+        component = BendProcedure.registered.bend(group, axes, bender)
+
+        assert(BendProcedure.registered.generates?(component.definition))
+      end
+
+      def test_generates_no_definition_without_its_identifier
+        definition = bend_as_component(create_solid(BendAxes::X))
+
+        refute(BendProcedure.registered.generates?(definition))
+      end
+
+      def test_generates_no_definition_that_is_not_procedural
+        definition = create_solid(BendAxes::X).definition
+
+        refute(BendProcedure.registered.generates?(definition))
+      end
+
+      def test_generates_no_definition_with_another_procedure
+        definition = create_follow_me_component.definition
+
+        refute(BendProcedure.registered.generates?(definition))
+      end
+
       def test_registered_is_one_procedure_that_sketchup_knows
         procedure = BendProcedure.registered
 

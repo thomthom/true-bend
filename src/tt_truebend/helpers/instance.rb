@@ -39,5 +39,35 @@ module TT::Plugins::TrueBend
       nil # Given entity was not an instance of an definition.
     end
 
+    # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
+    # @return [Boolean] Whether the instance is a procedural component that
+    #   `BendProcedure` generates the geometry of.
+    def bent?(instance)
+      return false unless defined?(BendProcedure)
+
+      BendProcedure.registered.generates?(definition(instance))
+    end
+
+    # The geometry that a bend of the instance is made from. For an instance
+    # that is already bent it is the control geometry, so that the instance is
+    # bent again from its original shape.
+    #
+    # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
+    # @return [Sketchup::Entities]
+    def source_entities(instance)
+      definition = definition(instance)
+      return definition.entities unless bent?(instance)
+
+      # rubocop:disable-next SketchupSuggestions/Compatibility
+      definition.control_entities
+    end
+
+    # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
+    # @return [Geom::BoundingBox] The bounds of {#source_entities}, in the
+    #   coordinates of the definition.
+    def source_bounds(instance)
+      bent?(instance) ? source_entities(instance).bounds : definition(instance).bounds
+    end
+
   end
 end # module

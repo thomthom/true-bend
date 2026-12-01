@@ -89,29 +89,30 @@ module TT::Plugins::TrueBend
     #   in.
     def slice_edges(instance)
       sliced_edges = []
-      add_sliced_edges(sliced_edges, [instance], IDENTITY)
+      add_sliced_edges(sliced_edges, source_entities(instance), [instance], IDENTITY)
       sliced_edges
     end
 
     private
 
-    # @param [Array<SlicedEdge>] sliced_edges The edges of the instance are
+    # @param [Array<SlicedEdge>] sliced_edges The edges in the entities are
     #   appended to this.
+    # @param [Sketchup::Entities] entities The geometry of an instance.
     # @param [Array<Sketchup::ComponentInstance, Sketchup::Group>] instances
     #   The instance, preceded by the instances it is nested in.
     # @param [Geom::Transformation] transformation Converts the coordinates
     #   the instance is placed in to the coordinates of the sliced edges.
-    def add_sliced_edges(sliced_edges, instances, transformation)
-      instance = instances.last
-      transformation *= instance.transformation
-      definition(instance).entities.each { |entity|
+    def add_sliced_edges(sliced_edges, entities, instances, transformation)
+      transformation *= instances.last.transformation
+      entities.each { |entity|
         if entity.is_a?(Sketchup::Edge)
           segment = Segment.new(entity.start.position, entity.end.position)
           segment.transform!(transformation)
           points = slice_segments([segment], @planes).flat_map(&:points)
           sliced_edges << SlicedEdge.new(entity, instances, points)
         elsif instance?(entity)
-          add_sliced_edges(sliced_edges, instances + [entity], transformation)
+          nested = definition(entity).entities
+          add_sliced_edges(sliced_edges, nested, instances + [entity], transformation)
         end
       }
     end

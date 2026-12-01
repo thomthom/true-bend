@@ -204,6 +204,20 @@ module TT::Plugins::TrueBend
         bent
       end
 
+      # @return [Sketchup::ComponentInstance] An instance of a procedural
+      #   component that SketchUp generates the geometry of, with its Follow Me
+      #   procedure.
+      def create_follow_me_component
+        model = Sketchup.active_model
+        definition = model.definitions.add('Follow Me')
+        profile = [[0, -25.mm, 0], [0, 25.mm, 0], [0, 25.mm, 50.mm], [0, -25.mm, 50.mm]]
+        definition.entities.add_face(profile)
+        definition.entities.add_edges([0, 0, 25.mm], [500.mm, 0, 25.mm], [500.mm, 500.mm, 25.mm])
+        instance = model.entities.add_instance(definition, IDENTITY)
+        definition.attach_procedure(Sketchup::PROCEDURE_ID_FOLLOW_ME, {})
+        instance
+      end
+
       # @param [Sketchup::Group, Sketchup::ComponentInstance] instance
       # @return [Array<Sketchup::Vertex>]
       def vertices_of(instance)

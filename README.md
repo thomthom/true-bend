@@ -34,7 +34,7 @@ By default the VCB accepts the bend angle. Use the buttons in the viewport to sw
 
 ## Procedural
 
-In SketchUp 2027 or later the bent instance becomes a procedural component. Select it to change the bend in Entity Info, or edit the component to change the geometry.
+In SketchUp 2027 or later the bent instance becomes a procedural component. To change the bend, select it and use Entity Info or TrueBend again. Edit the component to change the geometry.
 
 ## Bend Axis
 

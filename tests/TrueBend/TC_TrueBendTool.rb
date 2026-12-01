@@ -2248,6 +2248,39 @@ module TT::Plugins::TrueBend
         assert_same_points(solid_corners(X), local_positions(instance))
       end
 
+      def test_on_cancel_returns_a_bent_component_to_its_bend
+        skip_without_procedural_components
+        bent = bend_with_tool(create_solid(X))
+        tool = TrueBendTool.new(bent)
+        stored_segments = bender_of(tool).subdivisions
+        set_up_bend(tool, Z, 1, false)
+
+        without_user_feedback {
+          tool.onCancel(0, Sketchup.active_model.active_view)
+        }
+
+        axes = axes_of(tool)
+        bender = bender_of(tool)
+        assert_equal([X, BendAxes::FACES[X][0]], [axes.axis, axes.face])
+        assert_in_delta(90.degrees, bender.angle, 1.0e-9)
+        assert(bender.concave?)
+        assert_equal(stored_segments, bender.subdivisions)
+        assert_in_delta(bender.distance.to_f, handle_of(tool).distance.to_f, TOLERANCE)
+      end
+
+      def test_on_cancel_resets_the_bend_of_an_instance_that_is_erased
+        instance = create_solid(X)
+        tool = TrueBendTool.new(instance)
+        bender_of(tool).distance = QUARTER_CIRCLE_DRAG
+        instance.erase!
+
+        without_user_feedback {
+          tool.onCancel(2, Sketchup.active_model.active_view)
+        }
+
+        refute(bender_of(tool).bending?)
+      end
+
       def test_on_return_bends_the_instance
         instance = create_solid(X)
         tool = TrueBendTool.new(instance)
@@ -2516,16 +2549,153 @@ module TT::Plugins::TrueBend
         assert_operator(vertices_of(group).size, :>, 4000)
       end
 
-      def test_on_return_leaves_the_procedure_of_a_component_that_is_procedural_already
+      def test_on_return_leaves_the_procedure_of_a_component_with_another_procedure
+        skip_without_procedural_components
+        instance = create_follow_me_component
+        parameters = instance.definition.get_procedure_parameters
+
+        bent = bend_with_tool(instance)
+
+        assert_same(instance, bent)
+        assert(instance.definition.procedural?)
+        assert_equal(parameters, instance.definition.get_procedure_parameters)
+      end
+
+      def test_initialize_restores_the_bend_of_a_bent_component
+        skip_without_procedural_components
+        SETTINGS.bend_segmented = false
+        SETTINGS.bend_soft_smooth = false
+        bent = bend_with_tool(create_solid(Z)) { |tool|
+          set_up_bend(tool, Z, 1, false)
+          type(tool, '8s')
+        }
+        SETTINGS.bend_segmented = true
+        SETTINGS.bend_soft_smooth = true
+
+        tool = TrueBendTool.new(bent)
+
+        axes = axes_of(tool)
+        bender = bender_of(tool)
+        assert_equal([Z, BendAxes::FACES[Z][1]], [axes.axis, axes.face])
+        assert_in_delta(70.degrees, bender.angle, 1.0e-9)
+        assert(bender.convex?)
+        assert_equal([8, false, false],
+                     [bender.subdivisions, bender.segmented, bender.soft_smooth])
+        assert_in_delta(bender.distance.to_f, handle_of(tool).distance.to_f, TOLERANCE)
+      end
+
+      def test_initialize_bends_a_bent_component_from_its_source
+        skip_without_procedural_components
+        placement = TRANSLATION * ROTATION
+        twin_tool = TrueBendTool.new(create_solid(X, placement))
+        twin = bender_of(twin_tool)
+        twin.distance = QUARTER_CIRCLE_DRAG
+        bent = bend_with_tool(create_solid(X, placement))
+
+        tool = TrueBendTool.new(bent)
+
+        bender = bender_of(tool)
+        assert_same_points(twin.segment.points, bender.segment.points, 'Reference segment')
+        assert_same_points(twin_tool.instance_variable_get(:@boundingbox).points,
+                           tool.instance_variable_get(:@boundingbox).points, 'Bounding box')
+        assert_same_points(twin.instance_variable_get(:@grid).segment_points,
+                           bender.instance_variable_get(:@grid).segment_points, 'Grid')
+        assert_same_points(twin.sliced_edges.flat_map(&:points),
+                           bender.sliced_edges.flat_map(&:points), 'Edges')
+        assert_equal(twin.sliced_faces.size, bender.sliced_faces.size, 'Faces')
+        assert_point(twin.bounds.min, bender.bounds.min, 'Bounds of the bend')
+        assert_point(twin.bounds.max, bender.bounds.max, 'Bounds of the bend')
+      end
+
+      def test_arrow_key_keeps_the_options_of_a_bent_component
+        skip_without_procedural_components
+        SETTINGS.bend_segmented = false
+        bent = bend_with_tool(create_solid(X))
+        SETTINGS.bend_segmented = true
+        tool = TrueBendTool.new(bent)
+
+        press(tool, VK_LEFT)
+
+        refute(bender_of(tool).segmented)
+      end
+
+      def test_drag_handle_of_a_bent_component_adds_to_its_bend
         skip_without_procedural_components
         bent = bend_with_tool(create_solid(X))
-        parameters = bent.definition.get_procedure_parameters
+        tool = TrueBendTool.new(bent)
+        look_at_handle(tool)
 
-        again = bend_with_tool(bent)
+        drag_handle(tool, QUARTER_CIRCLE_DRAG / 2.0)
+
+        assert_in_delta(135.degrees, bender_of(tool).angle, drag_tolerance(tool))
+        assert(bender_of(tool).concave?)
+      end
+
+      def test_on_return_changes_the_bend_of_a_bent_component
+        skip_without_procedural_components
+        twin = create_solid(X)
+        twin_tool = TrueBendTool.new(twin)
+        bender_of(twin_tool).distance = QUARTER_CIRCLE_DRAG / 2.0
+        expected = plain_bend_positions(twin_tool)
+        twin.erase!
+        bent = bend_with_tool(create_solid(X))
+
+        again = bend_with_tool(bent) { |tool| type(tool, '45') }
 
         assert_same(bent, again)
-        assert(bent.definition.procedural?)
-        assert_equal(parameters, bent.definition.get_procedure_parameters)
+        assert_in_delta(45.degrees, bent.definition.get_procedure_parameters[:angle], 1.0e-9)
+        assert_same_points(expected, world_positions(bent))
+      end
+
+      def test_on_return_changes_the_axis_and_the_segments_of_a_bent_component
+        skip_without_procedural_components
+        bent = bend_with_tool(create_solid(X))
+
+        bend_with_tool(bent) { |tool| set_up_bend(tool, Z, 1, false) }
+
+        parameters = bent.definition.get_procedure_parameters
+        assert_in_delta(-70.degrees, parameters[:angle], 1.0e-9)
+        assert_equal(['z', 'right', SUBDIVISIONS], parameters.values_at(:axis, :face, :segments))
+      end
+
+      def test_on_return_changes_a_bent_component_in_one_undo_step
+        skip_without_procedural_components
+        bent = bend_with_tool(create_solid(X))
+        positions = world_positions(bent)
+        bend_with_tool(bent) { |tool| type(tool, '45') }
+
+        Sketchup.undo
+
+        assert_in_delta(90.degrees, bent.definition.get_procedure_parameters[:angle], 1.0e-9)
+        assert_same_points(positions, world_positions(bent))
+      end
+
+      def test_on_return_refuses_a_bend_that_a_bent_component_cannot_have
+        skip_without_procedural_components
+        bent = bend_with_tool(create_solid(X))
+        positions = world_positions(bent)
+
+        bend_with_tool(bent) { |tool| type(tool, '400') }
+
+        assert_equal(['The angle must be no more than a full circle.'], @messages)
+        assert_in_delta(90.degrees, bent.definition.get_procedure_parameters[:angle], 1.0e-9)
+        assert_same_points(positions, world_positions(bent))
+      end
+
+      def test_on_return_keeps_the_tool_when_it_refuses_the_bend
+        skip_without_procedural_components
+        bent = bend_with_tool(create_solid(X))
+        tool = TrueBendTool.new(bent)
+        model = Sketchup.active_model
+        without_user_feedback { model.tools.push_tool(tool) }
+        tool_id = model.tools.active_tool_id
+        type(tool, '400')
+
+        without_user_feedback { tool.onReturn(model.active_view) }
+
+        assert_equal(tool_id, model.tools.active_tool_id)
+      ensure
+        model.select_tool(nil) if model
       end
 
 

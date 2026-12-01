@@ -109,7 +109,7 @@ module TT::Plugins::TrueBend
 
     # @return [Geom::BoundingBox]
     def local_bounds
-      definition(@instance).bounds
+      source_bounds(@instance)
     end
 
   end # class

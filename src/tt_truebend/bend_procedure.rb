@@ -68,7 +68,8 @@ module TT::Plugins::TrueBend
         super(id: ID, description: EXTENSION[:name], version: VERSION)
       end
 
-      # The axis and the face are parameters without a widget.
+      # The axis, the face and the identifier of the procedure are parameters
+      # without a widget.
       #
       # @param [Hash] _args
       # @return [String] JSON
@@ -161,17 +162,66 @@ module TT::Plugins::TrueBend
       #   is not changed then.
       def bend(instance, axes, bender)
         return nil unless can_bend?(instance)
-
-        parameters = parameters_for(axes, bender)
-        source = definition(instance).entities
         # SketchUp rolls back the open operation when the parameters are
         # refused while the procedure is attached.
-        errors = validate(model: instance.model, control_entities: source, parameters: parameters)
-        return nil unless errors == true
+        return nil unless bend_errors(instance, axes, bender).empty?
 
         component = as_component(instance)
-        component.definition.attach_procedure(self, parameters)
+        component.definition.attach_procedure(self, parameters_for(axes, bender))
         component
+      end
+
+      # SketchUp does not tell which procedure a definition has, so the
+      # procedure stores its identifier as a parameter of every bend.
+      #
+      # @param [Sketchup::ComponentDefinition] definition
+      # @return [Boolean] Whether the procedure generates the geometry of the
+      #   definition.
+      def generates?(definition)
+        definition.procedural? && definition.get_procedure_parameters[:procedure] == ID
+      end
+
+      # @param [Sketchup::ComponentInstance] instance An instance that the
+      #   procedure has bent.
+      # @return [BendAxes] The way the instance is bent.
+      def axes_of(instance)
+        parameters = definition(instance).get_procedure_parameters
+        BendAxes.new(instance, AXES[parameters[:axis]], FACES[parameters[:face]])
+      end
+
+      # Sets a bender up with the bend of an instance that the procedure has
+      # bent.
+      #
+      # @param [Bender] bender A bender that bends the instance the way
+      #   {#axes_of} describes.
+      # @param [Sketchup::ComponentInstance] instance
+      def restore(bender, instance)
+        apply(definition(instance).get_procedure_parameters, bender)
+      end
+
+      # Changes the bend of an instance that the procedure has bent, which
+      # changes every instance of its definition. SketchUp raises an
+      # `ArgumentError` when {#bend_errors} is not empty.
+      #
+      # @param [Sketchup::ComponentInstance] instance
+      # @param [BendAxes] axes The way the bender is set up to bend the
+      #   instance.
+      # @param [Bender] bender
+      def change_bend(instance, axes, bender)
+        definition(instance).set_procedure_parameters(parameters_for(axes, bender))
+      end
+
+      # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
+      # @param [BendAxes] axes The way the bender is set up to bend the
+      #   instance.
+      # @param [Bender] bender
+      # @return [Array<String>] Why the procedure cannot generate the bend of
+      #   the bender. It is empty when the procedure can.
+      def bend_errors(instance, axes, bender)
+        parameters = parameters_for(axes, bender)
+        source = source_entities(instance)
+        errors = validate(model: instance.model, control_entities: source, parameters: parameters)
+        errors == true ? [] : errors.map { |error| error[:description] }
       end
 
       private
@@ -205,6 +255,7 @@ module TT::Plugins::TrueBend
       # @return [Hash{Symbol => Object}]
       def parameters_for(axes, bender)
         {
+          procedure: ID,
           angle: bender.concave? ? bender.angle : -bender.angle,
           axis: AXES.key(axes.axis),
           face: FACES.key(axes.face),
@@ -350,11 +401,17 @@ module TT::Plugins::TrueBend
       def create_bender(group, parameters)
         axes = BendAxes.new(group, AXES[parameters[:axis]], FACES[parameters[:face]])
         bender = Bender.new(group, axes.segment, axes.normal)
+        apply(parameters, bender)
+        bender
+      end
+
+      # @param [Hash{Symbol => Object}] parameters
+      # @param [Bender] bender
+      def apply(parameters, bender)
         bender.subdivisions = parameters[:segments]
         bender.segmented = parameters[:segmented]
         bender.soft_smooth = parameters[:soft_smooth]
         bender.bend_by_angle(parameters[:angle])
-        bender
       end
 
     end # class

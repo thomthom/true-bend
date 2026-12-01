@@ -73,6 +73,7 @@ module TT::Plugins::TrueBend
 
       @axis_buttons.disabled = axes.reject { |candidate| can_bend_along?(candidate) }
       select_axis(axis)
+      restore_bend if bent?(@instance)
 
       @observer = TransactionObserver.new(&method(:on_transaction))
     end
@@ -407,8 +408,10 @@ module TT::Plugins::TrueBend
     def select_bend(axes)
       previous = @bender
       @bender = Bender.new(@instance, axes.segment, axes.normal)
-      @bender.segmented = SETTINGS.bend_segmented?
-      @bender.soft_smooth = SETTINGS.bend_soft_smooth?
+      # The options of the previous bender are kept, because those of an
+      # instance that is already bent can differ from the settings.
+      @bender.segmented = previous ? previous.segmented : SETTINGS.bend_segmented?
+      @bender.soft_smooth = previous ? previous.soft_smooth : SETTINGS.bend_soft_smooth?
       @cached_direction = nil
 
       @axes = axes
@@ -446,9 +449,35 @@ module TT::Plugins::TrueBend
 
     def commit_bend
       return unless @bender.can_bend?
+      return change_bend if bent?(@instance)
 
       @model.start_operation('Bend', true)
       bend_procedurally || @bender.commit
+      @model.commit_operation
+      @model.tools.pop_tool
+    end
+
+    # Sets the tool up with the bend of an instance that is already bent.
+    def restore_bend
+      procedure = BendProcedure.registered
+      stored = procedure.axes_of(@instance)
+      return unless can_bend_along?(stored.axis)
+
+      select_axis(stored.axis)
+      select_bend(@handles.keys.find { |axes| axes.face == stored.face })
+      procedure.restore(@bender, @instance)
+      @manipulator.distance = @bender.distance
+    end
+
+    # Changes the bend of an instance that is already bent. A bend of its
+    # generated geometry would be lost the next time SketchUp generates it.
+    def change_bend
+      procedure = BendProcedure.registered
+      errors = procedure.bend_errors(@instance, @axes, @bender)
+      return UI.messagebox(errors.join("\n")) unless errors.empty?
+
+      @model.start_operation('Bend', true)
+      procedure.change_bend(@instance, @axes, @bender)
       @model.commit_operation
       @model.tools.pop_tool
     end
@@ -468,6 +497,9 @@ module TT::Plugins::TrueBend
     def reset_bend(view)
       @bender.reset
       @handles.each_value(&:reset)
+      # The instance is gone when the tool is cancelled by an undo that erased
+      # it.
+      restore_bend if @instance.valid? && bent?(@instance)
       update_ui
       view.invalidate
     end

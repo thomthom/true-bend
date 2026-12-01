@@ -186,7 +186,7 @@ module TT::Plugins::TrueBend
 
     # @return [Geom::BoundingBox]
     def local_bounds
-      extended_bounds = definition(@instance).bounds
+      extended_bounds = source_bounds(@instance)
       extended_bounds.extend(BoundingBoxHelper)
       extended_bounds
     end
