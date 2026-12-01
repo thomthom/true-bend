@@ -549,13 +549,11 @@ module TT::Plugins::TrueBend
         Sketchup.vcb_value = @bender.distance
       when :radius
         Sketchup.vcb_label = 'Radius'
-        # The radius is infinite when there is no bend, and negative for a
-        # negative angle.
-        Sketchup.vcb_value = @bender.bending? ? @bender.radius.abs.to_l : ''
+        # The radius is infinite when there is no bend.
+        Sketchup.vcb_value = @bender.bending? ? @bender.radius : ''
       when :sagitta
         Sketchup.vcb_label = 'Sagitta'
-        # The sagitta is negative for a negative angle.
-        Sketchup.vcb_value = @bender.sagitta.abs.to_l
+        Sketchup.vcb_value = @bender.sagitta
       else
         Sketchup.vcb_label = 'Angle'
         Sketchup.vcb_value = Sketchup.format_angle(@bender.angle)

@@ -268,10 +268,14 @@ module TT::Plugins::TrueBend
       @angle
     end
 
+    # A negative angle flips the bend direction. The angle is not clamped to a
+    # full circle.
+    #
     # @param [Float] value Angle in radians.
-    def angle=(value) # rubocop:disable Style/TrivialAccessors
+    def angle=(value)
       # TODO: Update direction length?
-      @angle = value
+      @direction.reverse! if value < 0
+      @angle = value.abs
     end
 
     # @return [Length]
@@ -412,7 +416,7 @@ module TT::Plugins::TrueBend
       view.tooltip = "Angle: #{degrees}\n"\
                      "Radius: #{radius}\n"\
                      "Bend: #{distance}\n"\
-                     "Sagitta: #{sagitta.abs.to_l}"
+                     "Sagitta: #{sagitta}"
     end
 
     # Draws the faces of the instance the way the bend would leave them. Call
@@ -639,8 +643,7 @@ module TT::Plugins::TrueBend
       # Between the corners of a slice the bend is an arc. The arc bulges
       # beyond the chord between the bent corners by its sagitta, which is
       # largest for the arc that is furthest from the origin of the bend.
-      # The radius is negative when the angle is.
-      outer_radius = radius.to_f.abs + y_min_max.map(&:abs).max
+      outer_radius = radius.to_f + y_min_max.map(&:abs).max
       slice_angle = slice_length / radius.to_f
       sagitta = outer_radius * (1.0 - Math.cos(slice_angle / 2.0))
       margin = Geom::Vector3d.new(sagitta, sagitta, sagitta)

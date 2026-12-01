@@ -160,7 +160,7 @@ module TT::Plugins::TrueBend
       #   when the procedure cannot generate the bend of the bender. The model
       #   is not changed then.
       def bend(instance, axes, bender)
-        return nil unless generates_bend_of?(bender, instance)
+        return nil unless can_bend?(instance)
 
         parameters = parameters_for(axes, bender)
         source = definition(instance).entities
@@ -176,13 +176,10 @@ module TT::Plugins::TrueBend
 
       private
 
-      # @param [Bender] bender
       # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
-      def generates_bend_of?(bender, instance)
+      def can_bend?(instance)
         # SketchUp refuses a second procedure on a definition.
         return false if definition(instance).procedural?
-        # A bender that was given a negative angle doesn't make a true bend.
-        return false if bender.angle < 0
 
         keeps_shape?(instance.transformation)
       end

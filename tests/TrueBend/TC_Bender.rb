@@ -510,6 +510,26 @@ module TT::Plugins::TrueBend
         assert(bender.convex?)
       end
 
+      def test_set_angle_keeps_the_direction_of_the_bend
+        bender = create_bender
+        bender.bend(Geom::Vector3d.new(0, 2, 0))
+
+        bender.angle = 90.degrees
+
+        assert_in_delta(90.degrees, bender.angle, 1.0e-9)
+        assert(bender.convex?)
+      end
+
+      def test_set_angle_negative_flips_the_direction_of_the_bend
+        bender = create_bender
+        bender.bend(Geom::Vector3d.new(0, 2, 0))
+
+        bender.angle = -90.degrees
+
+        assert_in_delta(90.degrees, bender.angle, 1.0e-9)
+        assert(bender.concave?)
+      end
+
       def test_bend_by_angle_bends_towards_the_normal
         bender = create_bender
 
@@ -974,10 +994,9 @@ module TT::Plugins::TrueBend
         }
       end
 
-      # A negative angle gives the bend a negative radius. With this many
-      # subdivisions the preview has vertices between the corners of the
-      # slices that the bounds are found from.
-      def test_bounds_contain_the_preview_of_a_true_curve_with_a_negative_angle
+      # With this many subdivisions the preview has vertices between the
+      # corners of the slices that the bounds are found from.
+      def test_bounds_contain_the_preview_of_a_true_curve_between_the_slices
         subdivisions = 125
         assert_equal(1, subdivisions.gcd(Bender::BOUNDS_SLICES))
         [true, false].each { |towards|
@@ -985,7 +1004,7 @@ module TT::Plugins::TrueBend
           triangles, = preview_and_commit(IDENTITY, towards, tapered: false) { |bender|
             bender.segmented = false
             bender.subdivisions = subdivisions
-            bender.angle = -300.degrees
+            bender.angle = 300.degrees
             bounds = bender.bounds
           }
 

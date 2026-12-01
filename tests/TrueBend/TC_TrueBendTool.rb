@@ -1549,19 +1549,6 @@ module TT::Plugins::TrueBend
         assert_match(/\AAngle: .+\nRadius: .+\nBend: .+\nSagitta: .+\z/, tooltip)
       end
 
-      def test_draw_shows_a_positive_sagitta_for_a_negative_angle
-        instance = create_solid(X)
-        tool = TrueBendTool.new(instance)
-        bender_of(tool).distance = 1
-        type(tool, '-45')
-        sagitta = bender_of(tool).sagitta
-        assert_operator(sagitta, :<, 0)
-
-        tooltip = tooltip_after_draw(tool)
-
-        assert_equal("Sagitta: #{sagitta.abs.to_l}", tooltip.lines.last)
-      end
-
       def test_draw_shows_what_a_click_would_do_in_the_tooltip_while_bent
         instance = create_solid(X)
         tool = TrueBendTool.new(instance)
@@ -1757,6 +1744,19 @@ module TT::Plugins::TrueBend
 
         assert_in_delta(45.degrees, bender_of(tool).angle, 1.0e-9)
         assert(bender_of(tool).convex?)
+      end
+
+      def test_on_user_text_negative_angle_bends_the_other_way
+        instance = create_solid(X)
+        tool = TrueBendTool.new(instance)
+        bender_of(tool).distance = 1
+
+        type(tool, '-45')
+
+        bender = bender_of(tool)
+        assert_in_delta(45.degrees, bender.angle, 1.0e-9)
+        assert(bender.convex?)
+        assert_in_delta(bender.distance.to_f, handle_of(tool).distance.to_f, TOLERANCE, 'Handle')
       end
 
       def test_on_user_text_length_sets_the_distance
@@ -2176,20 +2176,6 @@ module TT::Plugins::TrueBend
         assert_equal(:angle, SETTINGS.bend_input_mode)
       end
 
-      def test_measurements_box_shows_a_positive_radius_for_a_negative_angle
-        instance = create_solid(X)
-        tool = TrueBendTool.new(instance)
-        bender_of(tool).distance = 1
-        type(tool, '-45')
-        values = []
-
-        Sketchup.stub(:vcb_value=, ->(value) { values << value }) {
-          click(tool, option_position(tool, :radius))
-        }
-
-        assert_operator(values.last.to_f, :>, 0)
-      end
-
       def test_on_user_text_sets_the_number_of_segments
         instance = create_solid(X)
         tool = TrueBendTool.new(instance)
@@ -2481,10 +2467,26 @@ module TT::Plugins::TrueBend
         assert_tool_bends_the_geometry_itself { |tool| type(tool, '400') }
       end
 
-      def test_on_return_bends_the_geometry_for_a_negative_angle
+      def test_on_return_bends_a_negative_angle_to_the_other_side
+        twin = create_solid(X)
+        twin_tool = TrueBendTool.new(twin)
+        twin_bender = bender_of(twin_tool)
+        twin_bender.distance = -twin_bender.max_bend_distance * (45.0 / 360.0)
+        expected = plain_bend_positions(twin_tool)
+        twin.erase!
+
+        bent = bend_with_tool(create_solid(X)) { |tool| type(tool, '-45') }
+
+        assert_same_points(expected, world_positions(bent))
+      end
+
+      def test_on_return_makes_a_bend_by_a_negative_angle_procedural
         skip_without_procedural_components
 
-        assert_tool_bends_the_geometry_itself { |tool| type(tool, '-45') }
+        bent = bend_with_tool(create_solid(X)) { |tool| type(tool, '-45') }
+
+        assert(bent.definition.procedural?)
+        assert_in_delta(-45.degrees, bent.definition.get_procedure_parameters[:angle], 1.0e-9)
       end
 
       def test_on_return_bends_the_geometry_for_more_segments_than_the_procedure_accepts
