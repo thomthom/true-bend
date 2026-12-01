@@ -273,9 +273,10 @@ module TT::Plugins::TrueBend
     #
     # @param [Float] value Angle in radians.
     def angle=(value)
-      # TODO: Update direction length?
       @direction.reverse! if value < 0
       @angle = value.abs
+      # A length of zero would lose the side the bend is on.
+      @direction.length = distance if @direction.valid? && bending?
     end
 
     # @return [Length]

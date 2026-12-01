@@ -1645,6 +1645,19 @@ module TT::Plugins::TrueBend
         assert(bender_of(tool).concave?)
       end
 
+      def test_drag_handle_after_typing_an_angle_adds_to_that_angle
+        instance = create_solid(X)
+        tool = TrueBendTool.new(instance)
+        look_at_handle(tool)
+        drag_handle(tool, QUARTER_CIRCLE_DRAG)
+        type(tool, '45')
+
+        drag_handle(tool, QUARTER_CIRCLE_DRAG / 2.0)
+
+        assert_in_delta(90.degrees, bender_of(tool).angle, drag_tolerance(tool, 2))
+        assert(bender_of(tool).concave?)
+      end
+
       def test_drag_the_other_handle_bends_towards_the_top
         instance = create_solid(X)
         tool = TrueBendTool.new(instance)

@@ -530,6 +530,26 @@ module TT::Plugins::TrueBend
         assert(bender.concave?)
       end
 
+      def test_set_angle_sets_the_distance_of_the_bend
+        bender = create_bender
+        bender.bend(Geom::Vector3d.new(0, 2, 0))
+
+        bender.angle = 90.degrees
+
+        assert_vector(Geom::Vector3d.new(0, 100.0 / Math::PI / 4.0, 0), bender.direction)
+      end
+
+      def test_set_angle_of_zero_keeps_the_direction_of_the_bend
+        bender = create_bender
+        bender.bend(Geom::Vector3d.new(0, 2, 0))
+
+        bender.angle = 0.0
+
+        refute(bender.bending?)
+        assert(bender.can_bend?)
+        assert(bender.convex?)
+      end
+
       def test_bend_by_angle_bends_towards_the_normal
         bender = create_bender
 
