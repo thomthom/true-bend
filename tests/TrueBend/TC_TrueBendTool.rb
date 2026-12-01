@@ -2446,6 +2446,36 @@ module TT::Plugins::TrueBend
         model.selection.clear if model
       end
 
+      def test_on_return_names_the_definition_of_a_group_after_the_group
+        skip_without_procedural_components
+        group = create_solid(X)
+        group.name = 'Plank'
+
+        bent = bend_with_tool(group)
+
+        # SketchUp adds a number to a name that another definition has.
+        assert_match(/\APlank(#\d+)?\z/, bent.definition.name)
+      end
+
+      def test_on_return_names_the_definition_of_a_group_without_a_name
+        skip_without_procedural_components
+
+        bent = bend_with_tool(create_solid(X))
+
+        assert_match(/\ABend(#\d+)?\z/, bent.definition.name)
+      end
+
+      def test_on_return_keeps_the_name_of_the_definition_of_a_component
+        skip_without_procedural_components
+        component = create_solid(X).to_component
+        component.definition.name = 'Shelf'
+        name = component.definition.name
+
+        bend_with_tool(component)
+
+        assert_equal(name, component.definition.name)
+      end
+
       def test_on_return_leaves_the_copies_of_a_group
         skip_without_procedural_components
         group = create_solid(X)

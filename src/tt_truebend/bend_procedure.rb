@@ -50,6 +50,9 @@ module TT::Plugins::TrueBend
 
       ERROR_TITLE = 'Unable to Bend'.freeze
 
+      # The name of the definition of a bent group that has no name.
+      DEFINITION_NAME = 'Bend'.freeze
+
       # How much the scale of an instance can differ between its axes, as a
       # ratio, and still count as the same scale.
       SCALE_TOLERANCE = 1.0e-9
@@ -271,6 +274,8 @@ module TT::Plugins::TrueBend
         # selection.
         component = instance.to_component
         component.name = name
+        # The definition of a group has a generated name, such as "Group1".
+        component.definition.name = name.empty? ? DEFINITION_NAME : name
         selection.add(component) if selected
         component
       end
