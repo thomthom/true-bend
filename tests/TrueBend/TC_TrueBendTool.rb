@@ -424,6 +424,66 @@ module TT::Plugins::TrueBend
         assert_same_points(expected, world_positions(instance))
       end
 
+      # In the SketchUp versions that have procedural components, the tool
+      # replaces a group that it bends with a component.
+      #
+      # @return [Sketchup::Group, Sketchup::ComponentInstance] The only
+      #   instance in the model.
+      def only_instance
+        entities = Sketchup.active_model.entities
+        instances = entities.grep(Sketchup::Group) + entities.grep(Sketchup::ComponentInstance)
+        assert_equal(1, instances.size, 'Instances in the model')
+        instances.first
+      end
+
+      def skip_without_procedural_components
+        skip('Procedural components need SketchUp 2027 or later.') unless defined?(BendProcedure)
+      end
+
+      # Sets the tool up to bend the test solid 70 degrees.
+      #
+      # @param [TrueBendTool] tool
+      # @param [Integer] axis
+      # @param [Integer] face_index Which of the faces the solid can bend
+      #   towards along that axis.
+      # @param [Boolean] towards Whether to bend towards or away from that face.
+      def set_up_bend(tool, axis, face_index, towards)
+        tool.send(:select_axis, axis)
+        tool.send(:select_bend, tool.instance_variable_get(:@handles).keys[face_index])
+        bender = bender_of(tool)
+        bender.subdivisions = SUBDIVISIONS
+        distance = bender.max_bend_distance * (70.0 / 360.0)
+        bender.distance = towards ? distance : -distance
+      end
+
+      # @param [Sketchup::Group, Sketchup::ComponentInstance] instance
+      # @yieldparam [TrueBendTool] tool Yielded before the bend is committed,
+      #   with the instance bent a quarter of a circle towards its front.
+      # @return [Sketchup::Group, Sketchup::ComponentInstance] The bent
+      #   instance.
+      def bend_with_tool(instance)
+        entities = Sketchup.active_model.entities
+        others = entities.to_a - [instance]
+        tool = TrueBendTool.new(instance)
+        bender_of(tool).distance = QUARTER_CIRCLE_DRAG
+        yield tool if block_given?
+        without_user_feedback {
+          tool.onReturn(Sketchup.active_model.active_view)
+        }
+        (entities.to_a - others).first
+      end
+
+      # @param [TrueBendTool] tool A tool that is set up to bend an instance.
+      # @return [Array<Geom::Point3d>] Where the tool puts the vertices of the
+      #   instance when it bends the geometry itself, in world coordinates.
+      def plain_bend_positions(tool)
+        model = Sketchup.active_model
+        model.start_operation('Bend', true)
+        bent = bender_of(tool).commit
+        model.commit_operation
+        world_positions(bent)
+      end
+
 
       def test_initialize_bends_along_red_towards_the_front
         instance = create_solid(X)
@@ -2198,7 +2258,7 @@ module TT::Plugins::TrueBend
           tool.onReturn(Sketchup.active_model.active_view)
         }
 
-        assert_bent_quarter_circle(instance, tool)
+        assert_bent_quarter_circle(only_instance, tool)
       end
 
       def test_on_return_without_a_bend_leaves_the_instance
@@ -2240,7 +2300,8 @@ module TT::Plugins::TrueBend
 
         Sketchup.undo
 
-        assert_same_points(solid_corners(X), local_positions(instance))
+        assert_kind_of(Sketchup::Group, only_instance)
+        assert_same_points(solid_corners(X), local_positions(only_instance))
       end
 
       def test_double_click_bends_the_instance
@@ -2259,7 +2320,197 @@ module TT::Plugins::TrueBend
           tool.onLButtonUp(0, *position, view)
         }
 
+        assert_bent_quarter_circle(only_instance, tool)
+      end
+
+      def test_on_return_makes_a_component_procedural
+        skip_without_procedural_components
+        instance = create_solid(X).to_component
+        tool = nil
+
+        bent = bend_with_tool(instance) { |bending_tool| tool = bending_tool }
+
+        assert_same(instance, bent)
+        definition = instance.definition
+        assert(definition.procedural?)
+        parameters = definition.get_procedure_parameters
+        assert_in_delta(90.degrees, parameters[:angle], 1.0e-9)
+        assert_equal(%w[x front], parameters.values_at(:axis, :face))
+        assert_equal([bender_of(tool).subdivisions, true, true],
+                     parameters.values_at(:segments, :segmented, :soft_smooth))
+        source = definition.control_entities.grep(Sketchup::Edge).flat_map(&:vertices).uniq
+        assert_same_points(solid_corners(X), source.map(&:position))
         assert_bent_quarter_circle(instance, tool)
+      end
+
+      def test_on_return_stores_the_bend_options_in_the_procedural_component
+        skip_without_procedural_components
+        SETTINGS.bend_segmented = false
+        SETTINGS.bend_soft_smooth = false
+
+        bent = bend_with_tool(create_solid(Z)) { |tool|
+          set_up_bend(tool, Z, 1, false)
+          type(tool, '8s')
+        }
+
+        parameters = bent.definition.get_procedure_parameters
+        assert_in_delta(-70.degrees, parameters[:angle], 1.0e-9)
+        assert_equal(%w[z right], parameters.values_at(:axis, :face))
+        assert_equal([8, false, false], parameters.values_at(:segments, :segmented, :soft_smooth))
+      end
+
+      def test_on_return_replaces_a_group_with_a_procedural_component
+        skip_without_procedural_components
+        model = Sketchup.active_model
+        group = create_solid(X, TRANSLATION * ROTATION)
+        group.name = 'Plank'
+        group.layer = model.layers.add('TrueBend Test')
+        group.material = model.materials.add('TrueBend Test')
+        model.selection.add(group)
+
+        bent = bend_with_tool(group)
+
+        refute(group.valid?, 'Group')
+        assert_kind_of(Sketchup::ComponentInstance, bent)
+        assert(bent.definition.procedural?)
+        assert_equal('Plank', bent.name)
+        assert_equal('TrueBend Test', bent.layer.name)
+        assert_equal('TrueBend Test', bent.material.name)
+        assert_equal((TRANSLATION * ROTATION).to_a, bent.transformation.to_a)
+        assert_equal([bent], model.selection.to_a)
+      ensure
+        model.selection.clear if model
+      end
+
+      def test_on_return_leaves_the_copies_of_a_group
+        skip_without_procedural_components
+        group = create_solid(X)
+        copy = group.copy
+        copy.transformation = Geom::Transformation.translation(Geom::Vector3d.new(0, 2000.mm, 0))
+
+        bent = bend_with_tool(group)
+
+        assert(bent.definition.procedural?)
+        assert(copy.valid?, 'Copy')
+        assert_kind_of(Sketchup::Group, copy)
+        assert_same_points(solid_corners(X), local_positions(copy))
+      end
+
+      # The bend that the tool generates as a procedural component is compared
+      # with the bend that the tool makes of a twin of the instance by itself.
+      [X, Y, Z].product([0, 1], [true, false]).each { |axis, face_index, towards|
+        face = FACE_NAMES[BendAxes::FACES[axis][face_index]]
+        side = towards ? 'towards' : 'away_from'
+        name = "test_on_return_generates_the_bend_along_#{AXIS_NAMES[axis]}_#{side}_the_#{face}"
+        define_method(name) {
+          skip_without_procedural_components
+          placement = TRANSLATION * ROTATION * Geom::Transformation.scaling(2.5)
+          twin = create_solid(axis, placement)
+          twin_tool = TrueBendTool.new(twin)
+          set_up_bend(twin_tool, axis, face_index, towards)
+          expected = plain_bend_positions(twin_tool)
+          twin.erase!
+
+          bent = bend_with_tool(create_solid(axis, placement)) { |tool|
+            set_up_bend(tool, axis, face_index, towards)
+          }
+
+          assert(bent.definition.procedural?)
+          assert_same_points(expected, world_positions(bent))
+        }
+      }
+
+      def test_on_return_generates_the_bend_of_a_mirrored_instance
+        skip_without_procedural_components
+        placement = ROTATION * Geom::Transformation.scaling(1, -1, 1)
+        twin = create_solid(X, placement)
+        twin_tool = TrueBendTool.new(twin)
+        set_up_bend(twin_tool, X, 0, true)
+        expected = plain_bend_positions(twin_tool)
+        twin.erase!
+
+        bent = bend_with_tool(create_solid(X, placement)) { |tool|
+          set_up_bend(tool, X, 0, true)
+        }
+
+        assert(bent.definition.procedural?)
+        assert_same_points(expected, world_positions(bent))
+      end
+
+      # Asserts that the tool bends the geometry of a group itself, which
+      # leaves it a group, when the procedure cannot generate the bend.
+      #
+      # @param [Geom::Transformation] placement
+      # @yieldparam [TrueBendTool] tool See {#bend_with_tool}.
+      def assert_tool_bends_the_geometry_itself(placement = IDENTITY, &set_up)
+        twin = create_solid(X, placement)
+        twin_tool = TrueBendTool.new(twin)
+        bender_of(twin_tool).distance = QUARTER_CIRCLE_DRAG
+        set_up.call(twin_tool) if set_up
+        expected = plain_bend_positions(twin_tool)
+        twin.erase!
+        group = create_solid(X, placement)
+
+        bent = bend_with_tool(group, &set_up)
+
+        assert_same(group, bent)
+        assert(group.valid?, 'Group')
+        refute(group.definition.procedural?)
+        assert_same_points(expected, world_positions(group))
+      end
+
+      def test_on_return_bends_the_geometry_of_an_instance_that_is_not_scaled_equally
+        skip_without_procedural_components
+
+        assert_tool_bends_the_geometry_itself(Geom::Transformation.scaling(1, 2, 1))
+      end
+
+      def test_on_return_bends_the_geometry_of_a_skewed_instance
+        skip_without_procedural_components
+        # The green axis leans 30 degrees towards the red axis, and has the
+        # length of the other axes.
+        green = [Math.sin(30.degrees), Math.cos(30.degrees), 0]
+        skewed = Geom::Transformation.new([1, 0, 0, 0, *green, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+
+        assert_tool_bends_the_geometry_itself(skewed)
+      end
+
+      def test_on_return_bends_the_geometry_for_an_angle_beyond_a_full_circle
+        skip_without_procedural_components
+
+        assert_tool_bends_the_geometry_itself { |tool| type(tool, '400') }
+      end
+
+      def test_on_return_bends_the_geometry_for_a_negative_angle
+        skip_without_procedural_components
+
+        assert_tool_bends_the_geometry_itself { |tool| type(tool, '-45') }
+      end
+
+      def test_on_return_bends_the_geometry_for_more_segments_than_the_procedure_accepts
+        skip_without_procedural_components
+        group = create_solid(X)
+
+        bent = bend_with_tool(group) { |tool| type(tool, '1000s') }
+
+        # Two bends with this many segments don't merge the same vertices, so
+        # the bend is not compared with the bend of a twin.
+        assert_same(group, bent)
+        assert(group.valid?, 'Group')
+        refute(group.definition.procedural?)
+        assert_operator(vertices_of(group).size, :>, 4000)
+      end
+
+      def test_on_return_leaves_the_procedure_of_a_component_that_is_procedural_already
+        skip_without_procedural_components
+        bent = bend_with_tool(create_solid(X))
+        parameters = bent.definition.get_procedure_parameters
+
+        again = bend_with_tool(bent)
+
+        assert_same(bent, again)
+        assert(bent.definition.procedural?)
+        assert_equal(parameters, bent.definition.get_procedure_parameters)
       end
 
 

@@ -41,6 +41,9 @@ module TT::Plugins::TrueBend
     # @return [Integer] `X`, `Y` or `Z`
     attr_reader :axis
 
+    # @return [Array(Integer, Integer)] `FRONT`, `RIGHT` or `TOP`
+    attr_reader :face
+
     # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
     # @param [Integer] axis `X`, `Y` or `Z`
     # @param [Array(Integer, Integer)] face `FRONT`, `RIGHT` or `TOP`

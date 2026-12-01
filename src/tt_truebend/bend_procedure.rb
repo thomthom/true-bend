@@ -51,6 +51,10 @@ module TT::Plugins::TrueBend
 
       ERROR_TITLE = 'Unable to Bend'.freeze
 
+      # How much the scale of an instance can differ between its axes, as a
+      # ratio, and still count as the same scale.
+      SCALE_TOLERANCE = 1.0e-9
+
       # Registers the procedure with SketchUp the first time it is called.
       #
       # @return [BendProcedure]
@@ -143,7 +147,92 @@ module TT::Plugins::TrueBend
         [{ title: ERROR_TITLE, description: exception.message }]
       end
 
+      # Bends an instance by attaching the procedure to its definition, which
+      # bends every instance of that definition. A group is replaced by a
+      # component instance, because the definition of a group cannot be
+      # procedural. Call this within an operation.
+      #
+      # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
+      # @param [BendAxes] axes The way the bender is set up to bend the
+      #   instance.
+      # @param [Bender] bender
+      # @return [Sketchup::ComponentInstance, nil] The bent instance, or `nil`
+      #   when the procedure cannot generate the bend of the bender. The model
+      #   is not changed then.
+      def bend(instance, axes, bender)
+        return nil unless generates_bend_of?(bender, instance)
+
+        parameters = parameters_for(axes, bender)
+        source = definition(instance).entities
+        # SketchUp rolls back the open operation when the parameters are
+        # refused while the procedure is attached.
+        errors = validate(model: instance.model, control_entities: source, parameters: parameters)
+        return nil unless errors == true
+
+        component = as_component(instance)
+        component.definition.attach_procedure(self, parameters)
+        component
+      end
+
       private
+
+      # @param [Bender] bender
+      # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
+      def generates_bend_of?(bender, instance)
+        # SketchUp refuses a second procedure on a definition.
+        return false if definition(instance).procedural?
+        # A bender that was given a negative angle doesn't make a true bend.
+        return false if bender.angle < 0
+
+        keeps_shape?(instance.transformation)
+      end
+
+      # The bender bends in the coordinates of the model, and the procedure in
+      # the coordinates of the definition. The two bends only have the same
+      # shape when the instance is scaled equally along its axes and is not
+      # skewed.
+      #
+      # @param [Geom::Transformation] transformation
+      def keeps_shape?(transformation)
+        axes = BendAxes::AXES.map { |axis| axis.transform(transformation) }
+        scale = axes.first.length.to_f
+        return false unless axes.all? { |axis|
+          (axis.length.to_f - scale).abs <= scale * SCALE_TOLERANCE
+        }
+
+        axes.combination(2).all? { |axis, other| axis.perpendicular?(other) }
+      end
+
+      # @param [BendAxes] axes
+      # @param [Bender] bender
+      # @return [Hash{Symbol => Object}]
+      def parameters_for(axes, bender)
+        {
+          angle: bender.concave? ? bender.angle : -bender.angle,
+          axis: AXES.key(axes.axis),
+          face: FACES.key(axes.face),
+          segments: bender.subdivisions,
+          segmented: bender.segmented,
+          soft_smooth: bender.soft_smooth,
+        }
+      end
+
+      # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
+      # @return [Sketchup::ComponentInstance]
+      def as_component(instance)
+        return instance unless instance.is_a?(Sketchup::Group)
+
+        selection = instance.model.selection
+        selected = selection.include?(instance)
+        name = instance.name
+        # SketchUp gives the component the tag, the material and the
+        # attributes of the group, but not its name or its place in the
+        # selection.
+        component = instance.to_component
+        component.name = name
+        selection.add(component) if selected
+        component
+      end
 
       # Bending makes the nested instances unique, which adds definitions to
       # the model each time the output is generated. SketchUp removes a group

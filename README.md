@@ -48,6 +48,10 @@ Two more buttons in the viewport toggle the bend options. The context menu has t
 * Segmented: Bend in straight segments.
 * Soften/Smooth: Soften and smooth the edges between the segments. A bend that is not segmented is always soft and smooth.
 
+## Editing a Bend
+
+In SketchUp 2027 or later the bent instance becomes a procedural component. Select it to change the bend in Entity Info, or edit the component to change the geometry that is bent.
+
 ## Bend Axis
 
 The instance bends along its red axis, unless it has no length along that axis. To bend along another axis, do one of the following:

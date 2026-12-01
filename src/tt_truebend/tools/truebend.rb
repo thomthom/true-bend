@@ -7,6 +7,7 @@ require 'tt_truebend/tools/truebend_menu'
 require 'tt_truebend/tools/truebend_options'
 require 'tt_truebend/app_settings'
 require 'tt_truebend/bend_axes'
+require 'tt_truebend/bend_procedure'
 require 'tt_truebend/bender'
 require 'tt_truebend/validator'
 require 'tt_truebend/vcb_parser'
@@ -447,9 +448,20 @@ module TT::Plugins::TrueBend
       return unless @bender.can_bend?
 
       @model.start_operation('Bend', true)
-      @bender.commit
+      bend_procedurally || @bender.commit
       @model.commit_operation
       @model.tools.pop_tool
+    end
+
+    # Bends the instance as a procedural component, in the SketchUp versions
+    # that have them. The bend can then be changed after the tool is done.
+    #
+    # @return [Sketchup::ComponentInstance, nil] The bent instance, or `nil`
+    #   when the tool has to bend the geometry itself.
+    def bend_procedurally
+      return nil unless defined?(BendProcedure)
+
+      BendProcedure.registered.bend(@instance, @axes, @bender)
     end
 
     # @param [Sketchup::View] view
