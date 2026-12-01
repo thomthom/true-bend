@@ -66,8 +66,21 @@ module TT::Plugins::TrueBend
       #
       # @return [BendProcedure]
       def self.registered
-        @registered ||= new.tap { |procedure| Sketchup.register_procedure(procedure) }
+        @registered ||= new.tap { |procedure|
+          report_unregistered unless Sketchup.register_procedure(procedure)
+        }
       end
+
+      # SketchUp refuses a procedure whose identifier is registered already,
+      # which another copy of the extension can have done. The error is
+      # reported from a timer, because SketchUp is loading its extensions when
+      # the procedure is registered.
+      def self.report_unregistered
+        raise "SketchUp did not register the procedure #{ID}."
+      rescue RuntimeError => error
+        UI.start_timer(0, false) { ERROR_REPORTER.handle(error) }
+      end
+      private_class_method :report_unregistered
 
       def initialize
         # SketchUp shows the description when the procedure of a component is
@@ -165,7 +178,10 @@ module TT::Plugins::TrueBend
         return nil unless errors == true
 
         component = as_component(instance)
-        component.definition.attach_procedure(self, parameters)
+        # The procedure is attached by its identifier. SketchUp accepts a
+        # procedure that it has refused to register, and then generates
+        # nothing.
+        component.definition.attach_procedure(ID, parameters)
         component
       end
 

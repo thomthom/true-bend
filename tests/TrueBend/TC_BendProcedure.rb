@@ -548,6 +548,41 @@ module TT::Plugins::TrueBend
         refute(Sketchup.register_procedure(procedure))
       end
 
+      def test_registered_reports_a_procedure_that_sketchup_refuses
+        registered = BendProcedure.registered
+        timers = []
+        keep_timer = ->(_seconds, _repeat = false, &block) { timers << block }
+        reported = []
+        BendProcedure.instance_variable_set(:@registered, nil)
+
+        ERROR_REPORTER.stub(:handle, ->(error) { reported << error.message }) {
+          UI.stub(:start_timer, keep_timer) {
+            Sketchup.stub(:register_procedure, false) { BendProcedure.registered }
+          }
+          assert_empty(reported, 'Reported while registering')
+          timers.each(&:call)
+        }
+
+        assert_equal(["SketchUp did not register the procedure #{BendProcedure::ID}."], reported)
+      ensure
+        BendProcedure.instance_variable_set(:@registered, registered)
+      end
+
+      def test_bend_with_a_procedure_that_sketchup_refused_generates_the_bend
+        group = create_solid(BendAxes::X)
+        axes = BendAxes.along(group, BendAxes::X).first
+        bender = Bender.new(group, axes.segment, axes.normal)
+        bender.bend_by_angle(60.degrees)
+        # SketchUp refuses this one, because the identifier is registered.
+        refused = BendProcedure.new
+
+        component = refused.bend(group, axes, bender)
+
+        assert(component.definition.procedural?)
+        assert_operator(positions(component.definition.entities).size, :>,
+                        solid_corners(BendAxes::X).size)
+      end
+
       def test_run_returns_an_error_and_reports_it_after_the_run
         definition = bend_as_component(create_solid(BendAxes::X))
         fail_to_bend = ->(*_arguments) { raise 'The bend failed.' }
