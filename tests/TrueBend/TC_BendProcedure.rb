@@ -205,6 +205,43 @@ module TT::Plugins::TrueBend
         assert_same_points(solid_corners(axis), positions(child_definition.entities))
       end
 
+      # @param [Sketchup::Entities] entities
+      # @param [Geom::Transformation] transformation
+      # @return [Array<Geom::Point3d>] The positions of the vertices in the
+      #   entities and in the instances nested in them.
+      def nested_positions(entities, transformation = IDENTITY)
+        nested = entities.grep(Sketchup::Group) + entities.grep(Sketchup::ComponentInstance)
+        own = positions(entities).map { |point| point.transform(transformation) }
+        own + nested.flat_map { |instance|
+          nested_positions(instance.definition.entities, transformation * instance.transformation)
+        }
+      end
+
+      def test_procedural_component_in_the_source_is_bent_as_a_plain_component
+        entities = Sketchup.active_model.entities
+        plain = create_follow_me_component
+        plain.definition.make_non_procedural(:keep_output)
+        expected = nested_positions(bend_as_component(entities.add_group(plain)).entities)
+
+        definition = bend_as_component(entities.add_group(create_follow_me_component))
+
+        source = definition.control_entities.grep(Sketchup::ComponentInstance).first.definition
+        copy = definition.entities.grep(Sketchup::ComponentInstance).first.definition
+        assert(source.procedural?, 'Source')
+        refute(copy.procedural?, 'Output')
+        assert_same_points(expected, nested_positions(definition.entities))
+      end
+
+      def test_angle_of_zero_keeps_the_procedure_of_a_component_in_the_source
+        follow_me = create_follow_me_component
+        follow_me_definition = follow_me.definition
+        group = Sketchup.active_model.entities.add_group(follow_me)
+
+        bend_as_component(group, angle: 0.0)
+
+        assert(follow_me_definition.procedural?)
+      end
+
       # @return [Sketchup::Group] A group that contains two instances of a
       #   component of the test solid, next to each other.
       def create_group_of_components

@@ -138,7 +138,10 @@ module TT::Plugins::TrueBend
         group = output.add_group
         group.entities.add_copy(source.to_a)
         bender = create_bender(group, parameters)
-        group = bender.commit if bender.can_bend?
+        if bender.can_bend?
+          group = bender.commit
+          make_non_procedural(definition(group).entities)
+        end
         group.explode
         true
       rescue Exception => exception
@@ -270,6 +273,25 @@ module TT::Plugins::TrueBend
         component.name = name
         selection.add(component) if selected
         component
+      end
+
+      # Makes the procedural components in bent geometry non-procedural, with
+      # the geometry that the bend left them. SketchUp discards the bend of a
+      # procedural component when it generates the geometry of that component
+      # again.
+      #
+      # Bending has made every nested instance unique, so the components in the
+      # source keep their procedures.
+      #
+      # @param [Sketchup::Entities] entities
+      def make_non_procedural(entities)
+        entities.each { |entity|
+          next unless instance?(entity)
+
+          nested = definition(entity)
+          nested.make_non_procedural(:keep_output) if nested.procedural?
+          make_non_procedural(nested.entities)
+        }
       end
 
       # Bending makes the nested instances unique, which adds definitions to
