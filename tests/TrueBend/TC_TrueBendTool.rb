@@ -2399,7 +2399,8 @@ module TT::Plugins::TrueBend
         assert(definition.procedural?)
         parameters = definition.get_procedure_parameters
         assert_in_delta(90.degrees, parameters[:angle], 1.0e-9)
-        assert_equal(%w[x front], parameters.values_at(:axis, :face))
+        assert_equal(%w[x front right front],
+                     parameters.values_at(:axis, :face_x, :face_y, :face_z))
         assert_equal([bender_of(tool).subdivisions, true, true],
                      parameters.values_at(:segments, :segmented, :soft_smooth))
         source = definition.control_entities.grep(Sketchup::Edge).flat_map(&:vertices).uniq
@@ -2419,7 +2420,7 @@ module TT::Plugins::TrueBend
 
         parameters = bent.definition.get_procedure_parameters
         assert_in_delta(-70.degrees, parameters[:angle], 1.0e-9)
-        assert_equal(%w[z right], parameters.values_at(:axis, :face))
+        assert_equal(%w[z right], parameters.values_at(:axis, :face_z))
         assert_equal([8, false, false], parameters.values_at(:segments, :segmented, :soft_smooth))
       end
 
@@ -2635,6 +2636,19 @@ module TT::Plugins::TrueBend
         assert_in_delta(bender.distance.to_f, handle_of(tool).distance.to_f, TOLERANCE)
       end
 
+      def test_initialize_leaves_a_stored_axis_that_the_geometry_has_no_length_along
+        skip_without_procedural_components
+        bent = bend_with_tool(create_flat_instance(X))
+        definition = bent.definition
+        parameters = definition.get_procedure_parameters.merge(axis: 'x')
+        definition.set_procedure_parameters(parameters)
+
+        tool = TrueBendTool.new(bent)
+
+        refute_equal(X, axes_of(tool).axis)
+        refute(bender_of(tool).bending?)
+      end
+
       def test_initialize_bends_a_bent_component_from_its_source
         skip_without_procedural_components
         placement = TRANSLATION * ROTATION
@@ -2706,7 +2720,23 @@ module TT::Plugins::TrueBend
 
         parameters = bent.definition.get_procedure_parameters
         assert_in_delta(-70.degrees, parameters[:angle], 1.0e-9)
-        assert_equal(['z', 'right', SUBDIVISIONS], parameters.values_at(:axis, :face, :segments))
+        assert_equal(['z', 'right', SUBDIVISIONS],
+                     parameters.values_at(:axis, :face_z, :segments))
+      end
+
+      def test_on_return_keeps_the_faces_chosen_for_the_other_axes_of_a_bent_component
+        skip_without_procedural_components
+        bent = bend_with_tool(create_solid(X))
+        definition = bent.definition
+        parameters = definition.get_procedure_parameters.merge(face_z: 'right')
+        definition.set_procedure_parameters(parameters)
+
+        bend_with_tool(bent) { |tool| type(tool, '45') }
+
+        parameters = definition.get_procedure_parameters
+        assert_in_delta(45.degrees, parameters[:angle], 1.0e-9)
+        assert_equal(%w[x front right right],
+                     parameters.values_at(:axis, :face_x, :face_y, :face_z))
       end
 
       def test_on_return_changes_a_bent_component_in_one_undo_step

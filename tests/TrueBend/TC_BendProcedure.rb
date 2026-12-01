@@ -23,7 +23,7 @@ module TT::Plugins::TrueBend
       # The values of the `axis` parameter, by axis index.
       AXIS_PARAMETERS = %w[x y z].freeze
 
-      # The values of the `face` parameter.
+      # The values of the face parameters.
       FACE_PARAMETERS = {
         BendAxes::FRONT => 'front',
         BendAxes::RIGHT => 'right',
@@ -34,7 +34,9 @@ module TT::Plugins::TrueBend
       PARAMETERS = {
         angle:       60.degrees,
         axis:        'x',
-        face:        'front',
+        face_x:      'front',
+        face_y:      'right',
+        face_z:      'front',
         segments:    SUBDIVISIONS,
         segmented:   true,
         soft_smooth: true,
@@ -82,10 +84,10 @@ module TT::Plugins::TrueBend
         expected = true_bend(sliced_solid_points(axis), axes.segment.points, centre_direction,
                              60.degrees)
 
-        definition = bend_as_component(group,
-                                       axis:  AXIS_PARAMETERS[axis],
-                                       face:  FACE_PARAMETERS[BendAxes::FACES[axis][face_index]],
-                                       angle: towards ? 60.degrees : -60.degrees)
+        parameters = { axis: AXIS_PARAMETERS[axis], angle: towards ? 60.degrees : -60.degrees }
+        face = FACE_PARAMETERS[BendAxes::FACES[axis][face_index]]
+        parameters[:"face_#{AXIS_PARAMETERS[axis]}"] = face
+        definition = bend_as_component(group, parameters)
 
         assert_same_points(expected, positions(definition.entities))
       end
@@ -317,8 +319,9 @@ module TT::Plugins::TrueBend
         'an_angle_beyond_a_full_circle' => { angle: 361.degrees },
         'a_negative_angle_beyond_a_full_circle' => { angle: -361.degrees },
         'an_unknown_axis' => { axis: 'w' },
-        'an_unknown_face' => { face: 'left' },
-        'a_face_the_axis_runs_through' => { axis: 'x', face: 'right' },
+        'an_unknown_face' => { face_x: 'left' },
+        'a_face_the_axis_runs_through' => { face_x: 'right' },
+        'a_face_that_an_axis_not_bent_along_runs_through' => { face_y: 'front' },
         'a_single_segment' => { segments: 1 },
         'a_fraction_of_a_segment' => { segments: 2.5 },
         'more_segments_than_the_limit' => { segments: 1000 },
@@ -347,13 +350,26 @@ module TT::Plugins::TrueBend
         refute(definition.procedural?)
       end
 
-      def test_attach_refuses_a_source_without_length_along_the_axis
-        definition = create_flat_instance(BendAxes::X).to_component.definition
+      def test_source_without_length_along_the_axis_is_left_unbent
+        group = create_flat_instance(BendAxes::X)
+        source = positions(group.entities)
 
-        assert_raises(ArgumentError) {
-          definition.attach_procedure(BendProcedure.registered, PARAMETERS)
-        }
-        refute(definition.procedural?)
+        definition = bend_as_component(group)
+
+        assert(definition.procedural?)
+        assert_same_points(source, positions(definition.entities))
+      end
+
+      def test_changing_to_an_axis_without_length_leaves_the_output_unbent
+        group = create_flat_instance(BendAxes::X)
+        source = positions(group.entities)
+        definition = bend_as_component(group, axis: 'y')
+        assert_operator(positions(definition.entities).size, :>, source.size, 'Bent along green')
+
+        change_parameters(definition, axis: 'x')
+
+        assert_equal('x', definition.get_procedure_parameters[:axis])
+        assert_same_points(source, positions(definition.entities))
       end
 
       def test_refused_parameters_leave_the_bend_as_it_was
@@ -369,17 +385,18 @@ module TT::Plugins::TrueBend
       end
 
       def test_validate_describes_what_is_wrong
-        definition = create_flat_instance(BendAxes::X).to_component.definition
+        definition = create_solid(BendAxes::X).to_component.definition
 
         result = BendProcedure.registered.validate(
             model:            Sketchup.active_model,
             control_entities: definition.entities,
-            parameters:       PARAMETERS
+            parameters:       PARAMETERS.merge(segments: 1)
         )
 
         assert_kind_of(Array, result)
         assert_equal(1, result.size)
-        assert_equal('The geometry has no length along its red axis.', result.first[:description])
+        assert_equal('The number of segments must be a whole number from 2 to 999.',
+                     result.first[:description])
         refute_empty(result.first[:title])
       end
 
@@ -413,8 +430,20 @@ module TT::Plugins::TrueBend
         json = BendProcedure.registered.declare_params_and_ui(model: Sketchup.active_model)
 
         widgets = ::JSON.parse(json)
-        assert_equal(%w[angle segments segmented soft_smooth], widgets.keys)
+        assert_equal(%w[angle axis face_x face_y face_z segments segmented soft_smooth],
+                     widgets.keys)
         assert_empty(widgets.keys - PARAMETERS.keys.map(&:to_s))
+        assert_equal([['x', 'Red Axis'], ['y', 'Green Axis'], ['z', 'Blue Axis']],
+                     widgets['axis']['options'])
+        faces = {
+          'face_x' => %w[front top],
+          'face_y' => %w[right top],
+          'face_z' => %w[front right],
+        }
+        faces.each { |parameter, names|
+          options = names.map { |name| [name, name.capitalize] }
+          assert_equal(options, widgets[parameter]['options'], parameter)
+        }
         assert_equal(%w[text angle], widgets['angle'].values_at('widgetType', 'valueType'))
         assert_equal(%w[text int], widgets['segments'].values_at('widgetType', 'valueType'))
         assert_equal([2, 999], widgets['segments'].values_at('minValue', 'maxValue'))
@@ -435,8 +464,29 @@ module TT::Plugins::TrueBend
             parameters: PARAMETERS.merge(segmented: false)
         )
 
-        assert_equal({ 'soft_smooth' => { enabled: true } }, segmented)
-        assert_equal({ 'soft_smooth' => { enabled: false } }, not_segmented)
+        assert_equal({ enabled: true }, segmented['soft_smooth'])
+        assert_equal({ enabled: false }, not_segmented['soft_smooth'])
+      end
+
+      def test_only_the_faces_of_the_axis_that_is_bent_along_can_be_chosen
+        procedure = BendProcedure.registered
+
+        states = procedure.get_widget_states(
+            model:      Sketchup.active_model,
+            parameters: PARAMETERS.merge(axis: 'y')
+        )
+
+        assert_equal([{ visible: false }, { visible: true }, { visible: false }],
+                     states.values_at('face_x', 'face_y', 'face_z'))
+      end
+
+      def test_changing_the_axis_bends_towards_the_face_chosen_for_that_axis
+        expected = bend_as_component(create_solid(BendAxes::X), axis: 'z', face_z: 'right')
+        definition = bend_as_component(create_solid(BendAxes::X), face_z: 'right')
+
+        change_parameters(definition, axis: 'z')
+
+        assert_same_points(positions(expected.entities), positions(definition.entities))
       end
 
       def test_generates_a_definition_that_it_has_bent

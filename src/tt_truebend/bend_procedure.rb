@@ -41,11 +41,22 @@ module TT::Plugins::TrueBend
       }.freeze
 
       # The face of the bounds that a positive angle bends the geometry
-      # towards, by the value of the `face` parameter.
+      # towards, by the value of a face parameter.
       FACES = {
         'front' => BendAxes::FRONT,
         'right' => BendAxes::RIGHT,
         'top'   => BendAxes::TOP,
+      }.freeze
+
+      # The parameter that contains the face the geometry is bent towards, by
+      # the value of the `axis` parameter. Each axis has a parameter of its
+      # own, because each has its own two faces to choose from.
+      FACE_PARAMETERS = { 'x' => :face_x, 'y' => :face_y, 'z' => :face_z }.freeze
+
+      # The face that the geometry is bent towards along each axis, until
+      # another one is chosen.
+      DEFAULT_FACES = FACE_PARAMETERS.to_h { |axis, parameter|
+        [parameter, FACES.key(BendAxes::FACES[AXES[axis]].first)]
       }.freeze
 
       ERROR_TITLE = 'Unable to Bend'.freeze
@@ -70,56 +81,45 @@ module TT::Plugins::TrueBend
         super(id: ID, description: EXTENSION[:name], version: VERSION)
       end
 
-      # The axis, the face and the identifier of the procedure are parameters
-      # without a widget.
+      # The identifier of the procedure is a parameter without a widget.
       #
       # @param [Hash] _args
       # @return [String] JSON
       def declare_params_and_ui(_args)
-        hints = TrueBendOptions::OPTION_HINTS
         widgets = {
-          'angle'       => {
+          'angle' => {
             'widgetType' => 'text',
             'valueType'  => 'angle',
             'label'      => 'Angle',
           },
-          'segments'    => {
-            'widgetType' => 'text',
-            'valueType'  => 'int',
-            'label'      => 'Segments',
-            'minValue'   => MIN_SEGMENTS,
-            'maxValue'   => MAX_SEGMENTS,
-          },
-          'segmented'   => {
-            'widgetType'  => 'checkbox',
-            'label'       => 'Segmented',
-            'description' => hints[:segmented],
-          },
-          'soft_smooth' => {
-            'widgetType'  => 'checkbox',
-            'label'       => 'Soften/Smooth',
-            'description' => hints[:soft_smooth],
+          'axis'  => {
+            'widgetType' => 'select',
+            'label'      => 'Bend Along',
+            'options'    => AXES.map { |name, axis| [name, TrueBendMenu::AXIS_NAMES[axis]] },
           },
         }
-        ::JSON.generate(widgets)
+        FACE_PARAMETERS.each { |axis, parameter|
+          widgets[parameter.to_s] = face_widget(AXES[axis])
+        }
+        ::JSON.generate(widgets.merge(option_widgets))
       end
 
       # @param [Hash] args
       # @return [Hash{String => Hash}]
       def get_widget_states(args)
+        parameters = args[:parameters]
         # A bend that is not segmented is always soft and smooth.
-        { 'soft_smooth' => { enabled: args[:parameters][:segmented] == true } }
+        states = { 'soft_smooth' => { enabled: parameters[:segmented] == true } }
+        FACE_PARAMETERS.each { |axis, parameter|
+          states[parameter.to_s] = { visible: parameters[:axis] == axis }
+        }
+        states
       end
 
       # @param [Hash] args
       # @return [true, Array<Hash>]
       def validate(args)
-        parameters = args[:parameters]
-        errors = parameter_errors(parameters)
-        if errors.empty? && !length_along?(args[:control_entities], AXES[parameters[:axis]])
-          axis_name = TrueBendMenu::AXIS_NAMES[AXES[parameters[:axis]]].downcase
-          errors << "The geometry has no length along its #{axis_name}."
-        end
+        errors = parameter_errors(args[:parameters])
         return true if errors.empty?
 
         errors.map { |description| { title: ERROR_TITLE, description: description } }
@@ -140,12 +140,7 @@ module TT::Plugins::TrueBend
         # The bender bends an instance, so the source is bent as a group.
         group = output.add_group
         group.entities.add_copy(source.to_a)
-        bender = create_bender(group, parameters)
-        if bender.can_bend?
-          group = bender.commit
-          make_non_procedural(definition(group).entities)
-        end
-        group.explode
+        bend_group(group, parameters).explode
         true
       rescue Exception => exception
         output.clear! if output
@@ -168,7 +163,7 @@ module TT::Plugins::TrueBend
       def bend(instance, axes, bender)
         return nil unless can_bend?(instance)
 
-        parameters = parameters_for(axes, bender)
+        parameters = DEFAULT_FACES.merge(parameters_for(axes, bender))
         source = definition(instance).entities
         # SketchUp rolls back the open operation when the parameters are
         # refused while the procedure is attached.
@@ -195,7 +190,7 @@ module TT::Plugins::TrueBend
       # @return [BendAxes] The way the instance is bent.
       def axes_of(instance)
         parameters = definition(instance).get_procedure_parameters
-        BendAxes.new(instance, AXES[parameters[:axis]], FACES[parameters[:face]])
+        BendAxes.new(instance, AXES[parameters[:axis]], face_of(parameters))
       end
 
       # Sets a bender up with the bend of an instance that the procedure has
@@ -217,7 +212,10 @@ module TT::Plugins::TrueBend
       #   instance.
       # @param [Bender] bender
       def change_bend(instance, axes, bender)
-        definition(instance).set_procedure_parameters(parameters_for(axes, bender))
+        definition = definition(instance)
+        # The faces that are chosen for the other axes are kept.
+        parameters = definition.get_procedure_parameters.merge(parameters_for(axes, bender))
+        definition.set_procedure_parameters(parameters)
       end
 
       private
@@ -250,11 +248,12 @@ module TT::Plugins::TrueBend
       # @param [Bender] bender
       # @return [Hash{Symbol => Object}]
       def parameters_for(axes, bender)
+        axis = AXES.key(axes.axis)
         {
           procedure: ID,
           angle: bender.concave? ? bender.angle : -bender.angle,
-          axis: AXES.key(axes.axis),
-          face: FACES.key(axes.face),
+          axis: axis,
+          FACE_PARAMETERS[axis] => FACES.key(axes.face),
           segments: bender.subdivisions,
           segmented: bender.segmented,
           soft_smooth: bender.soft_smooth,
@@ -278,6 +277,23 @@ module TT::Plugins::TrueBend
         component.definition.name = name.empty? ? DEFINITION_NAME : name
         selection.add(component) if selected
         component
+      end
+
+      # @param [Sketchup::Group] group A copy of the source.
+      # @param [Hash{Symbol => Object}] parameters
+      # @return [Sketchup::Group] The group, bent by the parameters.
+      def bend_group(group, parameters)
+        # An axis that the geometry has no length along is not refused. Entity
+        # Info would keep showing the refused axis, and SketchUp would then
+        # refuse every later change as well. The geometry is left unbent.
+        return group unless length_along?(group.entities, AXES[parameters[:axis]])
+
+        bender = create_bender(group, parameters)
+        return group unless bender.can_bend?
+
+        group = bender.commit
+        make_non_procedural(definition(group).entities)
+        group
       end
 
       # Makes the procedural components in bent geometry non-procedural, with
@@ -362,7 +378,8 @@ module TT::Plugins::TrueBend
       def parameter_errors(parameters)
         errors = [
           angle_error(parameters[:angle]),
-          axis_and_face_error(parameters[:axis], parameters[:face]),
+          axis_error(parameters[:axis]),
+          *face_errors(parameters),
           segments_error(parameters[:segments]),
         ]
         [:segmented, :soft_smooth].each { |name|
@@ -391,14 +408,71 @@ module TT::Plugins::TrueBend
       end
 
       # @param [Object] axis
-      # @param [Object] face
       # @return [String, nil]
-      def axis_and_face_error(axis, face)
-        return "The axis must be one of #{AXES.keys.join(', ')}." unless AXES.key?(axis)
-        return "The face must be one of #{FACES.keys.join(', ')}." unless FACES.key?(face)
-        return nil if BendAxes::FACES[AXES[axis]].include?(FACES[face])
+      def axis_error(axis)
+        return nil if AXES.key?(axis)
 
-        "The geometry cannot bend along the #{axis} axis towards its #{face}."
+        "The axis must be one of #{AXES.keys.join(', ')}."
+      end
+
+      # @param [Hash{Symbol => Object}] parameters
+      # @return [Array<String>]
+      def face_errors(parameters)
+        errors = FACE_PARAMETERS.map { |axis, parameter|
+          faces = face_names(AXES[axis])
+          next if faces.include?(parameters[parameter])
+
+          "The #{parameter} parameter must be one of #{faces.join(', ')}."
+        }
+        errors.compact
+      end
+
+      # @param [Integer] axis `BendAxes::X`, `BendAxes::Y` or `BendAxes::Z`
+      # @return [Array<String>] The values of the face parameter of the axis.
+      def face_names(axis)
+        BendAxes::FACES[axis].map { |face| FACES.key(face) }
+      end
+
+      # @param [Hash{Symbol => Object}] parameters
+      # @return [Array(Integer, Integer)] The face that the geometry is bent
+      #   towards, which is the one chosen for the axis it is bent along.
+      def face_of(parameters)
+        FACES[parameters[FACE_PARAMETERS[parameters[:axis]]]]
+      end
+
+      # @param [Integer] axis `BendAxes::X`, `BendAxes::Y` or `BendAxes::Z`
+      # @return [Hash] The widget for the face that the geometry is bent
+      #   towards along the axis.
+      def face_widget(axis)
+        {
+          'widgetType' => 'select',
+          'label'      => 'Towards',
+          'options'    => face_names(axis).map { |name| [name, name.capitalize] },
+        }
+      end
+
+      # @return [Hash{String => Hash}]
+      def option_widgets
+        hints = TrueBendOptions::OPTION_HINTS
+        {
+          'segments'    => {
+            'widgetType' => 'text',
+            'valueType'  => 'int',
+            'label'      => 'Segments',
+            'minValue'   => MIN_SEGMENTS,
+            'maxValue'   => MAX_SEGMENTS,
+          },
+          'segmented'   => {
+            'widgetType'  => 'checkbox',
+            'label'       => 'Segmented',
+            'description' => hints[:segmented],
+          },
+          'soft_smooth' => {
+            'widgetType'  => 'checkbox',
+            'label'       => 'Soften/Smooth',
+            'description' => hints[:soft_smooth],
+          },
+        }
       end
 
       # @param [Sketchup::Entities] entities
@@ -416,7 +490,7 @@ module TT::Plugins::TrueBend
       # @param [Hash{Symbol => Object}] parameters
       # @return [Bender]
       def create_bender(group, parameters)
-        axes = BendAxes.new(group, AXES[parameters[:axis]], FACES[parameters[:face]])
+        axes = BendAxes.new(group, AXES[parameters[:axis]], face_of(parameters))
         bender = Bender.new(group, axes.segment, axes.normal)
         apply(parameters, bender)
         bender
