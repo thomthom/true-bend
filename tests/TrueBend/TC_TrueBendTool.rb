@@ -1826,6 +1826,18 @@ module TT::Plugins::TrueBend
         assert(bender.convex?)
       end
 
+      def test_on_user_text_angle_stops_at_a_full_circle
+        instance = create_solid(X)
+        tool = TrueBendTool.new(instance)
+        bender_of(tool).distance = 1
+
+        type(tool, '400')
+
+        bender = bender_of(tool)
+        assert_in_delta(360.degrees, bender.angle, 1.0e-9)
+        assert_in_delta(100.0 / Math::PI, handle_of(tool).distance.to_f, TOLERANCE)
+      end
+
       def test_on_user_text_length_stops_at_a_full_circle
         instance = create_solid(X)
         tool = TrueBendTool.new(instance)
@@ -2222,6 +2234,26 @@ module TT::Plugins::TrueBend
         assert_equal(1, @messages.size)
       end
 
+      def test_on_user_text_refuses_more_segments_than_a_bend_can_have
+        instance = create_solid(X)
+        tool = TrueBendTool.new(instance)
+
+        type(tool, '1000s')
+
+        assert_equal(24, bender_of(tool).subdivisions)
+        assert_equal(1, @messages.size)
+      end
+
+      def test_on_user_text_accepts_the_most_segments_a_bend_can_have
+        instance = create_solid(X)
+        tool = TrueBendTool.new(instance)
+
+        type(tool, '999s')
+
+        assert_equal(999, bender_of(tool).subdivisions)
+        assert_empty(@messages)
+      end
+
       def test_on_user_text_reports_a_length_it_cannot_read
         instance = create_solid(X)
         tool = TrueBendTool.new(instance)
@@ -2507,10 +2539,13 @@ module TT::Plugins::TrueBend
         assert_tool_bends_the_geometry_itself(skewed)
       end
 
-      def test_on_return_bends_the_geometry_for_an_angle_beyond_a_full_circle
+      def test_on_return_makes_a_bend_by_an_angle_beyond_a_full_circle_procedural
         skip_without_procedural_components
 
-        assert_tool_bends_the_geometry_itself { |tool| type(tool, '400') }
+        bent = bend_with_tool(create_solid(X)) { |tool| type(tool, '400') }
+
+        assert(bent.definition.procedural?)
+        assert_in_delta(360.degrees, bent.definition.get_procedure_parameters[:angle], 1.0e-9)
       end
 
       def test_on_return_bends_a_negative_angle_to_the_other_side
@@ -2533,20 +2568,6 @@ module TT::Plugins::TrueBend
 
         assert(bent.definition.procedural?)
         assert_in_delta(-45.degrees, bent.definition.get_procedure_parameters[:angle], 1.0e-9)
-      end
-
-      def test_on_return_bends_the_geometry_for_more_segments_than_the_procedure_accepts
-        skip_without_procedural_components
-        group = create_solid(X)
-
-        bent = bend_with_tool(group) { |tool| type(tool, '1000s') }
-
-        # Two bends with this many segments don't merge the same vertices, so
-        # the bend is not compared with the bend of a twin.
-        assert_same(group, bent)
-        assert(group.valid?, 'Group')
-        refute(group.definition.procedural?)
-        assert_operator(vertices_of(group).size, :>, 4000)
       end
 
       def test_on_return_leaves_the_procedure_of_a_component_with_another_procedure
@@ -2670,32 +2691,14 @@ module TT::Plugins::TrueBend
         assert_same_points(positions, world_positions(bent))
       end
 
-      def test_on_return_refuses_a_bend_that_a_bent_component_cannot_have
+      def test_on_return_changes_a_bent_component_to_a_full_circle
         skip_without_procedural_components
         bent = bend_with_tool(create_solid(X))
-        positions = world_positions(bent)
 
         bend_with_tool(bent) { |tool| type(tool, '400') }
 
-        assert_equal(['The angle must be no more than a full circle.'], @messages)
-        assert_in_delta(90.degrees, bent.definition.get_procedure_parameters[:angle], 1.0e-9)
-        assert_same_points(positions, world_positions(bent))
-      end
-
-      def test_on_return_keeps_the_tool_when_it_refuses_the_bend
-        skip_without_procedural_components
-        bent = bend_with_tool(create_solid(X))
-        tool = TrueBendTool.new(bent)
-        model = Sketchup.active_model
-        without_user_feedback { model.tools.push_tool(tool) }
-        tool_id = model.tools.active_tool_id
-        type(tool, '400')
-
-        without_user_feedback { tool.onReturn(model.active_view) }
-
-        assert_equal(tool_id, model.tools.active_tool_id)
-      ensure
-        model.select_tool(nil) if model
+        assert_in_delta(360.degrees, bent.definition.get_procedure_parameters[:angle], 1.0e-9)
+        assert_empty(@messages)
       end
 
 

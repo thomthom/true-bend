@@ -550,6 +550,17 @@ module TT::Plugins::TrueBend
         assert(bender.convex?)
       end
 
+      def test_set_angle_stops_at_a_full_circle
+        bender = create_bender
+        bender.bend(Geom::Vector3d.new(0, 2, 0))
+
+        bender.angle = -400.degrees
+
+        assert_in_delta(360.degrees, bender.angle, 1.0e-9)
+        assert(bender.concave?)
+        assert_in_delta(100.0 / Math::PI, bender.distance.to_f, TOLERANCE)
+      end
+
       def test_bend_by_angle_bends_towards_the_normal
         bender = create_bender
 

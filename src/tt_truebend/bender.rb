@@ -49,6 +49,11 @@ module TT::Plugins::TrueBend
 
     TAU = Math::PI * 2
 
+    MIN_SUBDIVISIONS = 2
+    # The limit keeps a mistyped number from making a bend that takes very
+    # long.
+    MAX_SUBDIVISIONS = 999
+
     # The sagitta of a bend increases with the angle up to this angle, in
     # radians, and decreases beyond it. It is the solution of
     # tan(angle / 4) = angle / 2 within a full circle.
@@ -268,13 +273,13 @@ module TT::Plugins::TrueBend
       @angle
     end
 
-    # A negative angle flips the bend direction. The angle is not clamped to a
-    # full circle.
+    # A negative angle flips the bend direction. The bend is clamped to a full
+    # circle.
     #
     # @param [Float] value Angle in radians.
     def angle=(value)
       @direction.reverse! if value < 0
-      @angle = value.abs
+      @angle = [value.abs, TAU].min
       # A length of zero would lose the side the bend is on.
       @direction.length = distance if @direction.valid? && bending?
     end

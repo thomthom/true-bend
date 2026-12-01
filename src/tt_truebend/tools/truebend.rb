@@ -149,7 +149,8 @@ module TT::Plugins::TrueBend
       view = HighDpiView.new(view)
       input = VCBParser.new(text)
       if input.modifier? && input.segments?
-        @bender.subdivisions = input.segments.min(2).value
+        segments = input.segments.min(Bender::MIN_SUBDIVISIONS).max(Bender::MAX_SUBDIVISIONS)
+        @bender.subdivisions = segments.value
         return
       end
       mode = input.modifier? ? typed_input_mode(input) : @input_mode
@@ -472,12 +473,8 @@ module TT::Plugins::TrueBend
     # Changes the bend of an instance that is already bent. A bend of its
     # generated geometry would be lost the next time SketchUp generates it.
     def change_bend
-      procedure = BendProcedure.registered
-      errors = procedure.bend_errors(@instance, @axes, @bender)
-      return UI.messagebox(errors.join("\n")) unless errors.empty?
-
       @model.start_operation('Bend', true)
-      procedure.change_bend(@instance, @axes, @bender)
+      BendProcedure.registered.change_bend(@instance, @axes, @bender)
       @model.commit_operation
       @model.tools.pop_tool
     end

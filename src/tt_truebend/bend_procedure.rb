@@ -22,10 +22,9 @@ module TT::Plugins::TrueBend
       ID = 'thomthom.truebend.bend'.freeze
       VERSION = 1
 
-      MIN_SEGMENTS = 2
-      # SketchUp generates the bend as soon as a number is entered. The limit
-      # keeps a mistyped number from generating a bend that takes very long.
-      MAX_SEGMENTS = 999
+      MIN_SEGMENTS = Bender::MIN_SUBDIVISIONS
+      # SketchUp generates the bend as soon as a number is entered.
+      MAX_SEGMENTS = Bender::MAX_SUBDIVISIONS
 
       # The geometry is not bent further than a full circle.
       MAX_ANGLE = Bender::TAU
@@ -162,12 +161,16 @@ module TT::Plugins::TrueBend
       #   is not changed then.
       def bend(instance, axes, bender)
         return nil unless can_bend?(instance)
+
+        parameters = parameters_for(axes, bender)
+        source = definition(instance).entities
         # SketchUp rolls back the open operation when the parameters are
         # refused while the procedure is attached.
-        return nil unless bend_errors(instance, axes, bender).empty?
+        errors = validate(model: instance.model, control_entities: source, parameters: parameters)
+        return nil unless errors == true
 
         component = as_component(instance)
-        component.definition.attach_procedure(self, parameters_for(axes, bender))
+        component.definition.attach_procedure(self, parameters)
         component
       end
 
@@ -200,8 +203,8 @@ module TT::Plugins::TrueBend
       end
 
       # Changes the bend of an instance that the procedure has bent, which
-      # changes every instance of its definition. SketchUp raises an
-      # `ArgumentError` when {#bend_errors} is not empty.
+      # changes every instance of its definition. Call this within an
+      # operation.
       #
       # @param [Sketchup::ComponentInstance] instance
       # @param [BendAxes] axes The way the bender is set up to bend the
@@ -209,19 +212,6 @@ module TT::Plugins::TrueBend
       # @param [Bender] bender
       def change_bend(instance, axes, bender)
         definition(instance).set_procedure_parameters(parameters_for(axes, bender))
-      end
-
-      # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
-      # @param [BendAxes] axes The way the bender is set up to bend the
-      #   instance.
-      # @param [Bender] bender
-      # @return [Array<String>] Why the procedure cannot generate the bend of
-      #   the bender. It is empty when the procedure can.
-      def bend_errors(instance, axes, bender)
-        parameters = parameters_for(axes, bender)
-        source = source_entities(instance)
-        errors = validate(model: instance.model, control_entities: source, parameters: parameters)
-        errors == true ? [] : errors.map { |error| error[:description] }
       end
 
       private
