@@ -55,6 +55,10 @@ module TT::Plugins::TrueBend
     # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
     # @return [Sketchup::Entities]
     def source_entities(instance)
+      # The control geometry is what is open for editing in a procedural
+      # component, whichever procedure it has.
+      return instance.model.active_entities if open?(instance)
+
       definition = definition(instance)
       return definition.entities unless bent?(instance)
 
@@ -66,7 +70,65 @@ module TT::Plugins::TrueBend
     # @return [Geom::BoundingBox] The bounds of {#source_entities}, in the
     #   coordinates of the definition.
     def source_bounds(instance)
+      return open_source_bounds(instance) if open?(instance)
+
       bent?(instance) ? source_entities(instance).bounds : definition(instance).bounds
+    end
+
+    # SketchUp reports the instance that is open for editing as if it were not
+    # transformed, and the entities in it in the coordinates of the model.
+    #
+    # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
+    # @return [Boolean] Whether the instance is the one that is open for
+    #   editing.
+    def open?(instance)
+      path = instance.model.active_path
+      !path.nil? && path.last == instance
+    end
+
+    # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
+    # @return [Geom::Transformation] The transformation of the instance, also
+    #   when it is open for editing.
+    def placement(instance)
+      open?(instance) ? instance.model.edit_transform : instance.transformation
+    end
+
+    # @param [Sketchup::ComponentInstance, Sketchup::Group] instance The
+    #   instance that is open for editing.
+    # @return [Geom::BoundingBox] See {#source_bounds}.
+    def open_source_bounds(instance)
+      to_definition = instance.model.edit_transform.inverse
+      bounds = Geom::BoundingBox.new
+      source_entities(instance).each { |entity|
+        points = bounding_points(entity)
+        bounds.add(points.map { |point| point.transform(to_definition) }) unless points.empty?
+      }
+      bounds
+    end
+
+    # @param [Sketchup::Drawingelement] entity An entity in the instance that
+    #   is open for editing.
+    # @return [Array<Geom::Point3d>] Points in the coordinates of the model.
+    #   Converted to the coordinates of the definition, their bounds are the
+    #   bounds of the entity.
+    def bounding_points(entity)
+      # The edges of a face have its bounds.
+      return [] if entity.is_a?(Sketchup::Face)
+      return entity.vertices.map(&:position) if entity.is_a?(Sketchup::Edge)
+      # The bounds of other entities, such as guides and text, can come out
+      # too large.
+      return box_corners(entity.bounds) unless instance?(entity)
+
+      # The bounds of an instance are those of the box around its definition.
+      box_corners(definition(entity).bounds).map { |corner|
+        corner.transform(entity.transformation)
+      }
+    end
+
+    # @param [Geom::BoundingBox] box
+    # @return [Array<Geom::Point3d>]
+    def box_corners(box)
+      box.empty? ? [] : Array.new(8) { |index| box.corner(index) }
     end
 
   end

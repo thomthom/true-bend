@@ -193,6 +193,27 @@ module TT::Plugins::TrueBend
         }
       end
 
+      def test_instance_that_is_open_for_editing_bends_as_when_it_is_closed
+        model = Sketchup.active_model
+        skip('Needs SketchUp 2020.') unless model.respond_to?(:active_path=)
+        instance = create_box(TRANSLATION * ROTATION)
+        closed = [X, Y, Z].flat_map { |axis|
+          BendAxes.along(instance, axis).map { |axes|
+            [axes.segment.points, axes.normal, axes.face_center]
+          }
+        }
+        model.active_path = [instance]
+
+        open = [X, Y, Z].flat_map { |axis| BendAxes.along(instance, axis) }
+
+        open.zip(closed) { |axes, (segment_points, normal, face_center)|
+          description = "Along #{AXIS_NAMES[axes.axis]}, towards the #{FACE_NAMES[axes.face]}"
+          assert_same_points(segment_points, axes.segment.points, description)
+          assert_vector(normal, axes.normal, description)
+          assert_point(face_center, axes.face_center, description)
+        }
+      end
+
       def test_can_bend_flat_instance
         [X, Y, Z].each { |flat_axis|
           instance = create_flat_instance(flat_axis)

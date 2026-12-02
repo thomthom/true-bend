@@ -401,10 +401,7 @@ module TT::Plugins::TrueBend
       # Projected mesh
       planes = slicing_planes(@segmenter)
       edge_points = visible_edge_points
-      EDGE_STIPPLES.each { |kind, stipple|
-        bent_mesh = bend_mesh(edge_points[kind], projection, convex?, segment_angle)
-        draw_mesh(view, bent_mesh, 'maroon', stipple)
-      }
+      draw_bent_edges(view, edge_points, projection)
 
       mesh_points = edge_points.to_a.flatten(1)
       draw_debug_global_mesh(view, mesh_points)
@@ -423,6 +420,13 @@ module TT::Plugins::TrueBend
                      "Radius: #{radius}\n"\
                      "Bend: #{distance}\n"\
                      "Sagitta: #{sagitta}"
+    end
+
+    # Draws the edges of the instance the way the bend would leave them.
+    #
+    # @param [Sketchup::View] view
+    def draw_edges(view)
+      draw_bent_edges(view, visible_edge_points, polar_projection) if bending?
     end
 
     # Draws the faces of the instance the way the bend would leave them. Call
@@ -456,9 +460,9 @@ module TT::Plugins::TrueBend
     # instance. They don't depend on the amount of bend, so they are kept from
     # one redraw to the next, until the number of segments changes.
     #
-    # They are not updated when the geometry of the instance changes. The tool
-    # puts itself away on every transaction, and no geometry changes without
-    # one.
+    # They are not updated when the geometry of the instance changes. Whatever
+    # keeps a bender discards it on every transaction, and no geometry changes
+    # without one.
     #
     # @return [Array<FaceTriangulator::TriangulatedFace>] In the coordinates
     #   of the reference segment.
@@ -529,6 +533,16 @@ module TT::Plugins::TrueBend
       # angle over the whole range, which a binary search requires.
       range = 0.0..MAX_SAGITTA_ANGLE
       range.bsearch { |angle| sagitta_for(angle) >= sagitta } || MAX_SAGITTA_ANGLE
+    end
+
+    # @param [Sketchup::View] view
+    # @param [VisibleEdgePoints] edge_points
+    # @param [PolarProjection] projection
+    def draw_bent_edges(view, edge_points, projection)
+      EDGE_STIPPLES.each { |kind, stipple|
+        bent_mesh = bend_mesh(edge_points[kind], projection, convex?, segment_angle)
+        draw_mesh(view, bent_mesh, 'maroon', stipple)
+      }
     end
 
     # @param [Array<Geom::Point3d>] mesh_points
@@ -615,7 +629,7 @@ module TT::Plugins::TrueBend
     # @return [Grid]
     def create_grid
       to_world = world_to_segment_space.inverse
-      to_segment_space = world_to_segment_space * @instance.transformation
+      to_segment_space = world_to_segment_space * placement(@instance)
       bounds = source_bounds(@instance)
       corners = Array.new(8) { |i| bounds.corner(i).transform(to_segment_space) }
       y_min, y_max = corners.map(&:y).minmax
@@ -633,7 +647,7 @@ module TT::Plugins::TrueBend
     #
     # @return [Geom::BoundingBox]
     def bent_bounds
-      to_segment_space = world_to_segment_space * @instance.transformation
+      to_segment_space = world_to_segment_space * placement(@instance)
       box = source_bounds(@instance)
       box_corners = Array.new(8) { |index| box.corner(index).transform(to_segment_space) }
       x_min, x_max = box_corners.map(&:x).minmax

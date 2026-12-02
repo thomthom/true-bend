@@ -9,6 +9,7 @@ require 'json'
 
 require 'testup/testcase'
 require_relative '../lib/test_utilities'
+require_relative '../lib/view_spy'
 
 require 'tt_truebend/bend_procedure'
 
@@ -42,6 +43,11 @@ module TT::Plugins::TrueBend
         soft_smooth: true,
       }.freeze
 
+      # A placement that is not at the origin of the model, and not aligned
+      # with its axes.
+      PLACEMENT = Geom::Transformation.translation(Geom::Vector3d.new(300.mm, -400.mm, 500.mm)) *
+                  Geom::Transformation.rotation(ORIGIN, Geom::Vector3d.new(1, 2, 3), 37.degrees)
+
       def setup
         skip('Procedural components need SketchUp 2027 or later.') unless defined?(BendProcedure)
         start_with_empty_model
@@ -68,6 +74,106 @@ module TT::Plugins::TrueBend
       # @param [Hash] parameters Replaces the matching ones the definition has.
       def change_parameters(definition, parameters)
         definition.set_procedure_parameters(definition.get_procedure_parameters.merge(parameters))
+      end
+
+      # Opens the component for editing, as a double-click on it does.
+      #
+      # @param [Sketchup::ComponentDefinition] definition
+      def open_for_editing(definition)
+        Sketchup.active_model.active_path = [definition.instances.first]
+      end
+
+      # @param [Sketchup::ComponentDefinition] definition The definition of
+      #   the component that is open for editing.
+      # @return [Hash] What SketchUp passes to the procedure for a redraw,
+      #   without the view.
+      def preview_arguments(definition)
+        {
+          model:            Sketchup.active_model,
+          control_entities: definition.control_entities,
+          parameters:       definition.get_procedure_parameters,
+        }
+      end
+
+      # Has the procedure draw the component that is open for editing. The
+      # test fails when the procedure reports an error, which it does from a
+      # timer.
+      #
+      # @param [Sketchup::ComponentDefinition] definition
+      # @return [Array<Array(Symbol, Array, Hash)>] See
+      #   {RecordingViewSpy#calls}.
+      def drawing_calls(definition)
+        view = RecordingViewSpy.new(Sketchup.active_model.active_view)
+        timers = []
+        keep_timer = ->(_seconds, _repeat = false, &block) { timers << block }
+        UI.stub(:start_timer, keep_timer) {
+          BendProcedure.registered.draw(preview_arguments(definition).merge(view: view))
+        }
+        assert_empty(timers, 'The procedure reported an error')
+        view.calls
+      end
+
+      # Has the procedure draw the component that is open for editing while a
+      # part of the bend fails. SketchUp asks for the extents before it draws.
+      #
+      # @param [Sketchup::ComponentDefinition] definition
+      # @param [Class] failing The class that fails to create an object.
+      # @return [Array(Array, Array<String>)] The calls to the view, as
+      #   {RecordingViewSpy#calls} returns them, and the errors that the
+      #   procedure reported after it had returned.
+      def draw_with_failure(definition, failing)
+        procedure = BendProcedure.registered
+        arguments = preview_arguments(definition)
+        view = RecordingViewSpy.new(Sketchup.active_model.active_view)
+        timers = []
+        keep_timer = ->(_seconds, _repeat = false, &block) { timers << block }
+        reported = []
+        ERROR_REPORTER.stub(:handle, ->(error) { reported << error.message }) {
+          UI.stub(:start_timer, keep_timer) {
+            failing.stub(:new, ->(*_arguments) { raise 'The bend failed.' }) {
+              procedure.get_extents(arguments)
+              procedure.draw(arguments.merge(view: view))
+            }
+            # The model has not changed, so the bend is not tried again.
+            procedure.draw(arguments.merge(view: view))
+          }
+          assert_empty(reported, 'Reported during the redraw')
+          timers.each(&:call)
+        }
+        [view.calls, reported]
+      end
+
+      # @param [Sketchup::ComponentDefinition] definition The definition of
+      #   the component that is open for editing.
+      # @return [Array<Geom::Point3d>] The ends of the lines that the procedure
+      #   draws for the bent edges, in model coordinates.
+      def drawn_edge_points(definition)
+        points = []
+        drawing_calls(definition).each_cons(2) { |(name, arguments, _), (next_name, drawn, _)|
+          next unless name == :drawing_color= && arguments[0] == 'maroon'
+
+          assert_equal([:draw, GL_LINES], [next_name, drawn[0]])
+          points.concat(drawn[1])
+        }
+        unique_points(points)
+      end
+
+      # @param [Sketchup::ComponentDefinition] definition The definition of a
+      #   component that is not open for editing.
+      # @return [Array<Geom::Point3d>] The positions of the vertices in the
+      #   output, in model coordinates.
+      def output_positions(definition)
+        placement = definition.instances.first.transformation
+        unique_points(nested_positions(definition.entities, placement))
+      end
+
+      # @param [Array<Geom::Point3d>] points
+      # @return [Array<Geom::Point3d>] The points, without those at the
+      #   position of an earlier point.
+      def unique_points(points)
+        points.each_with_object([]) { |point, kept|
+          kept << point unless kept.any? { |other| other.distance(point).to_f < TOLERANCE }
+        }
       end
 
       # Bends the test solid with the procedure and checks every vertex of the
@@ -608,6 +714,158 @@ module TT::Plugins::TrueBend
         assert_equal([{ title: 'Unable to Bend', description: 'The bend failed.' }], result)
         assert_equal(['The bend failed.'], reported)
         assert_empty(definition.entities.to_a)
+      end
+
+      def test_draw_draws_the_edges_where_the_output_has_them
+        definition = bend_as_component(create_solid(BendAxes::X, PLACEMENT))
+        expected = output_positions(definition)
+        open_for_editing(definition)
+
+        drawn = drawn_edge_points(definition)
+
+        assert_same_points(expected, drawn)
+      end
+
+      def test_draw_draws_the_edges_of_a_nested_component_where_the_output_has_them
+        parent = Sketchup.active_model.entities.add_group
+        # The corners of the turned component are the extent of the source.
+        turned = Geom::Transformation.rotation(ORIGIN, Z_AXIS, 25.degrees)
+        create_solid(BendAxes::X, turned, entities: parent.entities).to_component
+        parent.transformation = PLACEMENT
+        definition = bend_as_component(parent)
+        expected = output_positions(definition)
+        open_for_editing(definition)
+
+        drawn = drawn_edge_points(definition)
+
+        assert_same_points(expected, drawn)
+      end
+
+      def test_draw_draws_nothing_for_an_angle_of_zero
+        definition = bend_as_component(create_solid(BendAxes::X), angle: 0.0)
+        open_for_editing(definition)
+
+        calls = drawing_calls(definition)
+
+        assert_empty(calls)
+        assert(BendProcedure.registered.get_extents(preview_arguments(definition)).empty?)
+      end
+
+      def test_draw_draws_nothing_for_a_source_without_length_along_the_axis
+        definition = bend_as_component(create_flat_instance(BendAxes::X))
+        open_for_editing(definition)
+
+        calls = drawing_calls(definition)
+
+        assert_empty(calls)
+      end
+
+      def test_draw_draws_nothing_for_a_component_that_is_not_open
+        definition = bend_as_component(create_solid(BendAxes::X))
+
+        calls = drawing_calls(definition)
+
+        assert_empty(calls)
+      end
+
+      def test_draw_draws_the_bend_of_a_component_that_was_closed_at_the_redraw_before
+        definition = bend_as_component(create_solid(BendAxes::X, PLACEMENT))
+        expected = output_positions(definition)
+        drawing_calls(definition)
+        open_for_editing(definition)
+
+        drawn = drawn_edge_points(definition)
+
+        assert_same_points(expected, drawn)
+      end
+
+      def test_draw_draws_a_change_of_the_source
+        model = Sketchup.active_model
+        definition = bend_as_component(create_solid(BendAxes::X, PLACEMENT))
+        open_for_editing(definition)
+        drawn_edge_points(definition)
+        source = definition.control_entities
+        model.start_operation('Stretch', true)
+        source.transform_entities(Geom::Transformation.scaling(ORIGIN, 1.5, 1.0, 1.0), source.to_a)
+        model.commit_operation
+
+        drawn = drawn_edge_points(definition)
+
+        model.active_path = nil
+        assert_same_points(output_positions(definition), drawn)
+      end
+
+      def test_draw_draws_a_change_of_the_parameters
+        definition = bend_as_component(create_solid(BendAxes::X, PLACEMENT))
+        open_for_editing(definition)
+        drawn_edge_points(definition)
+        change_parameters(definition, angle: -120.degrees, face_x: 'top', segments: 4)
+
+        drawn = drawn_edge_points(definition)
+
+        Sketchup.active_model.active_path = nil
+        assert_same_points(output_positions(definition), drawn)
+      end
+
+      def test_draw_slices_the_source_once_for_every_redraw_until_the_model_changes
+        definition = bend_as_component(create_solid(BendAxes::X))
+        open_for_editing(definition)
+        slicers = 0
+        new_slicer = Slicer.method(:new)
+        counting = lambda { |*arguments|
+          slicers += 1
+          new_slicer.call(*arguments)
+        }
+
+        Slicer.stub(:new, counting) {
+          2.times { drawing_calls(definition) }
+          BendProcedure.registered.get_extents(preview_arguments(definition))
+        }
+
+        assert_equal(1, slicers)
+      end
+
+      def test_get_extents_contains_what_is_drawn
+        definition = bend_as_component(create_solid(BendAxes::X, PLACEMENT))
+        open_for_editing(definition)
+        drawn = drawn_edge_points(definition)
+
+        extents = BendProcedure.registered.get_extents(preview_arguments(definition))
+
+        refute_empty(drawn)
+        assert_empty(drawn.reject { |point| extents.contains?(point) })
+      end
+
+      def test_draw_reports_a_bend_that_cannot_be_set_up_once_and_draws_nothing
+        definition = bend_as_component(create_solid(BendAxes::X))
+        open_for_editing(definition)
+
+        calls, reported = draw_with_failure(definition, Bender)
+
+        assert_equal(['The bend failed.'], reported)
+        assert_empty(calls)
+      end
+
+      def test_draw_reports_a_bend_that_cannot_be_drawn_once_and_draws_nothing_more
+        definition = bend_as_component(create_solid(BendAxes::X))
+        open_for_editing(definition)
+
+        calls, reported = draw_with_failure(definition, Slicer)
+
+        assert_equal(['The bend failed.'], reported)
+        assert_empty(calls)
+      end
+
+      def test_closing_the_component_stops_watching_the_model
+        model = Sketchup.active_model
+        definition = bend_as_component(create_solid(BendAxes::X))
+        open_for_editing(definition)
+        drawing_calls(definition)
+        observer = BendProcedure.registered.send(:preview_observer)
+
+        model.active_path = nil
+
+        refute(model.remove_observer(observer), 'Still watching')
       end
 
     end # class

@@ -74,7 +74,7 @@ module TT::Plugins::TrueBend
     # @return [Geom::Vector3d]
     def normal
       face_axis, side = @face
-      axes = AXES.map { |axis| axis.transform(@instance.transformation) }
+      axes = AXES.map { |axis| axis.transform(placement(@instance)) }
       outward = axes.delete_at(face_axis)
       normal = axes[0] * axes[1]
       return normal unless normal.valid?
@@ -91,7 +91,7 @@ module TT::Plugins::TrueBend
       corner = side < 0 ? local_bounds.min : local_bounds.max
       coordinates = local_bounds.center.to_a
       coordinates[face_axis] = corner[face_axis]
-      Geom::Point3d.new(coordinates).transform(@instance.transformation)
+      Geom::Point3d.new(coordinates).transform(placement(@instance))
     end
 
     private
@@ -104,7 +104,7 @@ module TT::Plugins::TrueBend
     def point_on_axis(point)
       coordinates = [0, 0, 0]
       coordinates[@axis] = point[@axis]
-      Geom::Point3d.new(coordinates).transform(@instance.transformation)
+      Geom::Point3d.new(coordinates).transform(placement(@instance))
     end
 
     # @return [Geom::BoundingBox]

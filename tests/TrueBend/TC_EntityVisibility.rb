@@ -242,6 +242,23 @@ module TT::Plugins::TrueBend
         model.active_path = nil if model.respond_to?(:active_path=)
       end
 
+      def test_visible_for_an_edge_of_the_instance_that_is_open
+        model = Sketchup.active_model
+        skip('Needs SketchUp 2020.') unless model.respond_to?(:active_path=)
+        group = model.entities.add_group
+        edge = add_edge(group.entities)
+        hidden_edge = add_edge(group.entities, 20.mm)
+        hidden_edge.hidden = true
+        nested_edge, nested = add_nested_edge(group.entities)
+        model.active_path = [group]
+
+        entity_visibility = visibility
+
+        assert(entity_visibility.visible?(edge, [group]), 'Visible edge')
+        refute(entity_visibility.visible?(hidden_edge, [group]), 'Hidden edge')
+        assert(entity_visibility.visible?(nested_edge, [group, nested]), 'Nested edge')
+      end
+
       def test_without_the_query_visible_for_an_edge_that_is_not_hidden
         group = Sketchup.active_model.entities.add_group
         edge = add_edge(group.entities)

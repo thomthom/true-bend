@@ -1,6 +1,8 @@
 require 'json'
 
+require 'tt_truebend/dpi/view'
 require 'tt_truebend/helpers/instance'
+require 'tt_truebend/observers/transaction'
 require 'tt_truebend/tools/truebend_menu'
 require 'tt_truebend/tools/truebend_options'
 require 'tt_truebend/bend_axes'
@@ -61,6 +63,21 @@ module TT::Plugins::TrueBend
       # How much the scale of an instance can differ between its axes, as a
       # ratio, and still count as the same scale.
       SCALE_TOLERANCE = 1.0e-9
+
+      # What is drawn while a bent component is open for editing. It is kept
+      # from one redraw to the next, because slicing the source for every
+      # redraw is slow.
+      #
+      # @!attribute control_entities
+      #   @return [Sketchup::Entities] The source that is drawn bent.
+      # @!attribute parameters
+      #   @return [Hash{Symbol => Object}]
+      # @!attribute bender
+      #   @return [Bender, nil] `nil` when the parameters leave the source
+      #     unbent.
+      # @!attribute bounds
+      #   @return [Geom::BoundingBox] The bounds of what the bender draws.
+      Preview = Struct.new(:control_entities, :parameters, :bender, :bounds)
 
       # Registers the procedure with SketchUp the first time it is called.
       #
@@ -153,6 +170,43 @@ module TT::Plugins::TrueBend
         output.clear! if output
         report_later(exception)
         [{ title: ERROR_TITLE, description: exception.message }]
+      end
+
+      # Draws the bend of the source while the component is open for editing.
+      # SketchUp shows the source then, and not the output.
+      #
+      # @param [Hash] args
+      # @return [nil]
+      def draw(args)
+        bender = preview(args).bender
+        return nil if bender.nil?
+
+        view = HighDpiView.new(args[:view])
+        bender.draw_edges(view)
+        bender.draw_faces(view)
+        nil
+      rescue Exception => exception
+        # Nothing is drawn until the model changes, so that the error is not
+        # reported for every redraw.
+        @preview = unbent_preview(args)
+        report_later(exception)
+        nil
+      end
+
+      # @param [Hash] args
+      # @return [Geom::BoundingBox] The bounds of what {#draw} draws.
+      def get_extents(args)
+        preview(args).bounds
+      end
+
+      # @param [Hash] args
+      # @return [nil]
+      def on_open_close(args)
+        return nil unless args[:action] == :close
+
+        @preview = nil
+        args[:model].remove_observer(preview_observer)
+        nil
       end
 
       # Bends an instance by attaching the procedure to its definition, which
@@ -306,7 +360,7 @@ module TT::Plugins::TrueBend
         # An axis that the geometry has no length along is not refused. Entity
         # Info would keep showing the refused axis, and SketchUp would then
         # refuse every later change as well. The geometry is left unbent.
-        return group unless length_along?(group.entities, AXES[parameters[:axis]])
+        return group unless length_along?(group.entities.bounds, AXES[parameters[:axis]])
 
         bender = create_bender(group, parameters)
         return group unless bender.can_bend?
@@ -382,6 +436,64 @@ module TT::Plugins::TrueBend
           definitions_in(entity.definition.entities, found)
         }
         found
+      end
+
+      # @param [Hash] args The arguments of {#draw} or {#get_extents}.
+      # @return [Preview]
+      def preview(args)
+        # The arguments don't tell which instance is open for editing. Nothing
+        # is kept for a component that is closed, because it has the same
+        # arguments once it is open.
+        return unbent_preview(args) unless args[:model].active_entities == args[:control_entities]
+
+        kept = @preview
+        return kept if kept && kept.control_entities == args[:control_entities] &&
+                       kept.parameters == args[:parameters]
+
+        @preview = create_preview(args)
+      end
+
+      # @param [Hash] args The arguments of {#draw} or {#get_extents} for the
+      #   component that is open for editing.
+      # @return [Preview]
+      def create_preview(args)
+        model = args[:model]
+        # The preview is discarded when the source changes, and no geometry
+        # changes without a transaction.
+        model.remove_observer(preview_observer)
+        model.add_observer(preview_observer)
+        bender = preview_bender(model.active_path.last, args[:parameters])
+        return unbent_preview(args) if bender.nil?
+
+        Preview.new(args[:control_entities], args[:parameters], bender, bender.bounds)
+      rescue Exception => exception
+        report_later(exception)
+        unbent_preview(args)
+      end
+
+      # @param [Hash] args The arguments of {#draw} or {#get_extents}.
+      # @return [Preview] A preview that draws nothing.
+      def unbent_preview(args)
+        Preview.new(args[:control_entities], args[:parameters], nil, Geom::BoundingBox.new)
+      end
+
+      # @param [Sketchup::ComponentInstance] instance The instance that is open
+      #   for editing.
+      # @param [Hash{Symbol => Object}] parameters
+      # @return [Bender, nil] `nil` when the parameters leave the source
+      #   unbent.
+      def preview_bender(instance, parameters)
+        return nil unless parameter_errors(parameters).empty?
+        return nil unless length_along?(source_bounds(instance), AXES[parameters[:axis]])
+
+        bender = create_bender(instance, parameters)
+        bender.can_bend? ? bender : nil
+      end
+
+      # @return [TransactionObserver] Discards the preview when the model
+      #   changes.
+      def preview_observer
+        @preview_observer ||= TransactionObserver.new { |_model, _type| @preview = nil }
       end
 
       # SketchUp is in the middle of an operation while it runs the procedure,
@@ -496,10 +608,9 @@ module TT::Plugins::TrueBend
         }
       end
 
-      # @param [Sketchup::Entities] entities
+      # @param [Geom::BoundingBox] bounds The bounds of the source.
       # @param [Integer] axis `BendAxes::X`, `BendAxes::Y` or `BendAxes::Z`
-      def length_along?(entities, axis)
-        bounds = entities.bounds
+      def length_along?(bounds, axis)
         return false if bounds.empty?
 
         extent = Geom::Vector3d.new(0, 0, 0)
@@ -507,12 +618,12 @@ module TT::Plugins::TrueBend
         extent.valid?
       end
 
-      # @param [Sketchup::Group] group
+      # @param [Sketchup::ComponentInstance, Sketchup::Group] instance
       # @param [Hash{Symbol => Object}] parameters
       # @return [Bender]
-      def create_bender(group, parameters)
-        axes = BendAxes.new(group, AXES[parameters[:axis]], face_of(parameters))
-        bender = Bender.new(group, axes.segment, axes.normal)
+      def create_bender(instance, parameters)
+        axes = BendAxes.new(instance, AXES[parameters[:axis]], face_of(parameters))
+        bender = Bender.new(instance, axes.segment, axes.normal)
         apply(parameters, bender)
         bender
       end

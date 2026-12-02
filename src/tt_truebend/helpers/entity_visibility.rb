@@ -22,8 +22,9 @@ module TT::Plugins::TrueBend
 
     # @param [Sketchup::Face, Sketchup::Edge] entity
     # @param [Array<Sketchup::ComponentInstance, Sketchup::Group>] instances
-    #   An instance in the active entities of the model, followed by the
-    #   nested instances that lead to the entity.
+    #   An instance in the active entities of the model, or the instance that
+    #   is open for editing, followed by the nested instances that lead to the
+    #   entity.
     # @return [Boolean]
     def visible?(entity, instances)
       # SketchUp only shows soft edges as hidden geometry.
@@ -66,10 +67,19 @@ module TT::Plugins::TrueBend
 
       # The path never ends in an instance, because the method raises for
       # such a path before SketchUp 2026.
-      path = (@paths[instances] ||= @active_path + instances + [nil])
+      path = (@paths[instances] ||= path_to(instances) + [nil])
       path[-1] = entity
       # rubocop:disable-next SketchupSuggestions/Compatibility
       @model.drawing_element_visible?(path)
+    end
+
+    # @param [Array<Sketchup::ComponentInstance, Sketchup::Group>] instances
+    # @return [Array<Sketchup::ComponentInstance, Sketchup::Group>] The
+    #   instances that lead from the model to the entities of the last one.
+    def path_to(instances)
+      # The instance that is open for editing ends the active path.
+      nested = instances.first == @active_path.last ? instances.drop(1) : instances
+      @active_path + nested
     end
 
     # @param [Sketchup::Drawingelement] entity
