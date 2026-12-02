@@ -390,7 +390,9 @@ module TT::Plugins::TrueBend
       @axis_buttons.draw(view)
     end
 
-    # Sets which axis of the instance to bend it along. The bend is kept.
+    # Sets which axis of the instance to bend it along. The bend is kept. An
+    # instance that is already bent starts with the direction that is stored
+    # for the axis.
     #
     # @param [Integer] axis `BendAxes::X`, `BendAxes::Y` or `BendAxes::Z`
     def select_axis(axis)
@@ -398,7 +400,15 @@ module TT::Plugins::TrueBend
       @handles = options.each_with_object({}) { |axes, handles|
         handles[axes] = create_handle(axes)
       }
-      select_bend(options.first)
+      face = stored_face(axis)
+      select_bend(options.find { |axes| axes.face == face } || options.first)
+    end
+
+    # @param [Integer] axis `BendAxes::X`, `BendAxes::Y` or `BendAxes::Z`
+    # @return [Array(Integer, Integer), nil] The face that is stored for a bend
+    #   along the axis, when the instance is already bent.
+    def stored_face(axis)
+      bent?(@instance) ? BendProcedure.registered.face_along(@instance, axis) : nil
     end
 
     # Selects one of the available bend directions. The current bend is
@@ -461,11 +471,10 @@ module TT::Plugins::TrueBend
     # Sets the tool up with the bend of an instance that is already bent.
     def restore_bend
       procedure = BendProcedure.registered
-      stored = procedure.axes_of(@instance)
-      return unless can_bend_along?(stored.axis)
+      axis = procedure.axis_of(@instance)
+      return unless can_bend_along?(axis)
 
-      select_axis(stored.axis)
-      select_bend(@handles.keys.find { |axes| axes.face == stored.face })
+      select_axis(axis)
       procedure.restore(@bender, @instance)
       @manipulator.distance = @bender.distance
     end

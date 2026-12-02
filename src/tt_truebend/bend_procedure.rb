@@ -197,17 +197,27 @@ module TT::Plugins::TrueBend
 
       # @param [Sketchup::ComponentInstance] instance An instance that the
       #   procedure has bent.
-      # @return [BendAxes] The way the instance is bent.
-      def axes_of(instance)
-        parameters = definition(instance).get_procedure_parameters
-        BendAxes.new(instance, AXES[parameters[:axis]], face_of(parameters))
+      # @return [Integer] The axis that the instance is bent along, which is
+      #   `BendAxes::X`, `BendAxes::Y` or `BendAxes::Z`.
+      def axis_of(instance)
+        AXES[definition(instance).get_procedure_parameters[:axis]]
+      end
+
+      # @param [Sketchup::ComponentInstance] instance An instance that the
+      #   procedure has bent.
+      # @param [Integer] axis `BendAxes::X`, `BendAxes::Y` or `BendAxes::Z`
+      # @return [Array(Integer, Integer)] The face that is chosen for a bend
+      #   along the axis, which need not be the axis the instance is bent along.
+      def face_along(instance, axis)
+        face_of(definition(instance).get_procedure_parameters, AXES.key(axis))
       end
 
       # Sets a bender up with the bend of an instance that the procedure has
       # bent.
       #
-      # @param [Bender] bender A bender that bends the instance the way
-      #   {#axes_of} describes.
+      # @param [Bender] bender A bender that bends the instance along the axis
+      #   that {#axis_of} returns, towards the face that {#face_along} returns
+      #   for that axis.
       # @param [Sketchup::ComponentInstance] instance
       def restore(bender, instance)
         apply(definition(instance).get_procedure_parameters, bender)
@@ -443,10 +453,12 @@ module TT::Plugins::TrueBend
       end
 
       # @param [Hash{Symbol => Object}] parameters
-      # @return [Array(Integer, Integer)] The face that the geometry is bent
-      #   towards, which is the one chosen for the axis it is bent along.
-      def face_of(parameters)
-        FACES[parameters[FACE_PARAMETERS[parameters[:axis]]]]
+      # @param [String] axis A key of `AXES`.
+      # @return [Array(Integer, Integer)] The face that is chosen for a bend
+      #   along the axis. The geometry is bent towards the one that is chosen
+      #   for the axis it is bent along.
+      def face_of(parameters, axis = parameters[:axis])
+        FACES[parameters[FACE_PARAMETERS[axis]]]
       end
 
       # @param [Integer] axis `BendAxes::X`, `BendAxes::Y` or `BendAxes::Z`

@@ -440,6 +440,14 @@ module TT::Plugins::TrueBend
         skip('Procedural components need SketchUp 2027 or later.') unless defined?(BendProcedure)
       end
 
+      # @param [Sketchup::ComponentInstance] bent An instance that the tool has
+      #   bent as a procedural component.
+      # @param [Hash{Symbol => Object}] changes The parameters to change.
+      def store_parameters(bent, changes)
+        definition = bent.definition
+        definition.set_procedure_parameters(definition.get_procedure_parameters.merge(changes))
+      end
+
       # Sets the tool up to bend the test solid 70 degrees.
       #
       # @param [TrueBendTool] tool
@@ -2639,14 +2647,22 @@ module TT::Plugins::TrueBend
       def test_initialize_leaves_a_stored_axis_that_the_geometry_has_no_length_along
         skip_without_procedural_components
         bent = bend_with_tool(create_flat_instance(X))
-        definition = bent.definition
-        parameters = definition.get_procedure_parameters.merge(axis: 'x')
-        definition.set_procedure_parameters(parameters)
+        store_parameters(bent, axis: 'x')
 
         tool = TrueBendTool.new(bent)
 
         refute_equal(X, axes_of(tool).axis)
         refute(bender_of(tool).bending?)
+      end
+
+      def test_initialize_starts_the_axis_it_bends_along_instead_with_its_stored_direction
+        skip_without_procedural_components
+        bent = bend_with_tool(create_flat_instance(X))
+        store_parameters(bent, axis: 'x', face_y: 'top')
+
+        tool = TrueBendTool.new(bent)
+
+        assert_bend(tool, bent, Y, 1)
       end
 
       def test_initialize_bends_a_bent_component_from_its_source
@@ -2682,6 +2698,29 @@ module TT::Plugins::TrueBend
         press(tool, VK_LEFT)
 
         refute(bender_of(tool).segmented)
+      end
+
+      def test_arrow_key_starts_another_axis_of_a_bent_component_with_its_stored_direction
+        skip_without_procedural_components
+        bent = bend_with_tool(create_solid(X))
+        store_parameters(bent, face_z: 'right')
+        tool = TrueBendTool.new(bent)
+
+        press(tool, VK_UP)
+
+        assert_bend(tool, bent, Z, 1)
+      end
+
+      def test_arrow_key_switches_from_the_stored_direction_of_a_bent_component
+        skip_without_procedural_components
+        bent = bend_with_tool(create_solid(X))
+        store_parameters(bent, face_z: 'right')
+        tool = TrueBendTool.new(bent)
+        press(tool, VK_UP)
+
+        press(tool, VK_UP)
+
+        assert_bend(tool, bent, Z, 0)
       end
 
       def test_drag_handle_of_a_bent_component_adds_to_its_bend
@@ -2727,15 +2766,25 @@ module TT::Plugins::TrueBend
       def test_on_return_keeps_the_faces_chosen_for_the_other_axes_of_a_bent_component
         skip_without_procedural_components
         bent = bend_with_tool(create_solid(X))
-        definition = bent.definition
-        parameters = definition.get_procedure_parameters.merge(face_z: 'right')
-        definition.set_procedure_parameters(parameters)
+        store_parameters(bent, face_z: 'right')
 
         bend_with_tool(bent) { |tool| type(tool, '45') }
 
-        parameters = definition.get_procedure_parameters
+        parameters = bent.definition.get_procedure_parameters
         assert_in_delta(45.degrees, parameters[:angle], 1.0e-9)
         assert_equal(%w[x front right right],
+                     parameters.values_at(:axis, :face_x, :face_y, :face_z))
+      end
+
+      def test_on_return_keeps_the_face_chosen_for_the_axis_that_a_bent_component_changes_to
+        skip_without_procedural_components
+        bent = bend_with_tool(create_solid(X))
+        store_parameters(bent, face_z: 'right')
+
+        bend_with_tool(bent) { |tool| press(tool, VK_UP) }
+
+        parameters = bent.definition.get_procedure_parameters
+        assert_equal(%w[z front right right],
                      parameters.values_at(:axis, :face_x, :face_y, :face_z))
       end
 
