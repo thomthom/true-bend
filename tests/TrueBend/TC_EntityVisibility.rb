@@ -238,8 +238,6 @@ module TT::Plugins::TrueBend
 
         assert(entity_visibility.visible?(edge, [group]), 'Visible edge')
         refute(entity_visibility.visible?(hidden_edge, [group]), 'Hidden edge')
-      ensure
-        model.active_path = nil if model.respond_to?(:active_path=)
       end
 
       def test_visible_for_an_edge_of_the_instance_that_is_open

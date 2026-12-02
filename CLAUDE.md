@@ -8,6 +8,13 @@ command-line runner.
 When you add a test for a fix, confirm that it fails without the fix, and say in
 your report whether you did.
 
+A test gets the model state it needs from `setup`, and does not rely on an
+earlier test to have tidied up. `start_with_empty_model` closes every open
+instance and empties the model. Use `teardown` only to release a resource that
+the test allocated. Don't tidy the model in `teardown` or in an `ensure` block:
+a test that fails then leaves the model in the state of the failure, which can
+be inspected.
+
 Tests must not write to the SketchUp preferences. `isolate_settings` in
 `TC_TrueBendTool.rb` shows how to keep option changes in memory.
 
